@@ -6,16 +6,25 @@
 //
 
 import SwiftUI
+import FirebaseAILogic
 
 struct ContentView: View {
+    @State private var text = ""
+
     var body: some View {
         VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+            Text(text)
         }
-        .padding()
+        .task {
+            let ai = FirebaseAI.firebaseAI(backend: .googleAI())
+            let model = ai.generativeModel(modelName: "gemini-3.5-flash-lite")
+            do {
+                let response = try await model.generateContent("say Hi.")
+                text = response.text ?? "No text in response."
+            } catch {
+                text = "Error: \(error.localizedDescription)"
+            }
+        }
     }
 }
 
