@@ -22,6 +22,14 @@ struct ContentView: View {
                 let response = try await model.generateContent("say Hi.")
                 text = response.text ?? "No text in response."
             } catch {
+                print("Firebase AI Error: \(error)")
+
+                let nsError = error as NSError
+
+                print("Error Domain: \(nsError.domain)")
+                print("Error Code: \(nsError.code)")
+                print("Error Details: \(nsError.userInfo)")
+
                 text = "Error: \(error.localizedDescription)"
             }
         }
