@@ -8,18 +8,6 @@
 
 import SwiftUI
 
-// MARK: - Palette
-
-private extension Color {
-    static let btDeepGreen    = Color(red: 0.13, green: 0.27, blue: 0.25)
-    static let btButtonGreen  = Color(red: 0.17, green: 0.39, blue: 0.35)
-    static let btTealText     = Color(red: 0.12, green: 0.45, blue: 0.40)
-    static let btMintFill     = Color(red: 0.84, green: 0.93, blue: 0.90)
-    static let btLavenderFill = Color(red: 0.89, green: 0.88, blue: 0.96)
-    static let btPurpleText   = Color(red: 0.36, green: 0.31, blue: 0.63)
-    static let btInk          = Color(red: 0.08, green: 0.13, blue: 0.12)
-}
-
 // MARK: - Small types
 
 enum TournamentFilter: String, CaseIterable, Identifiable {
@@ -37,17 +25,22 @@ enum BadgeStyle {
 // MARK: - Screen
 
 struct TournamentView: View {
-    @StateObject private var service = TournamentService()
+    @EnvironmentObject private var store: TournamentStore
+    @EnvironmentObject private var session: DemoSession
+
     @State private var selectedFilter: TournamentFilter = .upcoming
+    @State private var selectedID: UUID?
 
     private var filtered: [Tournament] {
+        let all = store.tournaments.sorted { $0.startsAt < $1.startsAt }
         switch selectedFilter {
         case .upcoming:
-            service.tournaments.filter { $0.status == .published || $0.status == .live }
+            return all.filter { $0.status == .published || $0.status == .live }
         case .myEvents:
-            service.tournaments.filter { service.isJoined($0) && $0.status != .cancelled }
+            // Admins "host" everything for now; players see what they joined.
+            return all.filter { session.isAdmin || store.isJoined($0) }
         case .completed:
-            Array(service.tournaments.filter { $0.status == .completed }.reversed())
+            return Array(all.filter { $0.status == .completed }.reversed())
         }
     }
 
@@ -61,56 +54,64 @@ struct TournamentView: View {
     }
 
     var body: some View {
-        ZStack {
-            background
+        NavigationStack {
+            ZStack {
+                AppBackground()
 
-            VStack(spacing: 0) {
-                headerBar
+                VStack(spacing: 0) {
+                    headerBar
 
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        titleBlock
-                        filterChips
+                    DemoRoleSwitcher()          // DEMO ONLY: delete with DemoMode.swift
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
 
-                        if let message = service.errorMessage {
-                            Text(message)
-                                .font(.footnote)
-                                .foregroundColor(.red)
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            titleBlock
+                            filterChips
+                            content
                         }
-
-                        content
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .padding(.bottom, 24)
                 }
             }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $selectedID) { id in
+                TournamentDetailView(id: id)
+            }
         }
-        .onAppear { service.start() }
     }
 
     // MARK: Pieces
 
     @ViewBuilder
     private var content: some View {
-        if service.isLoading {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-        } else if filtered.isEmpty {
+        if filtered.isEmpty {
             emptyState
         } else {
             if let featured {
-                FeaturedTournamentCard(tournament: featured) {
-                    // TODO: open tournament detail
+                FeaturedTournamentCard(
+                    tournament: featured,
+                    buttonTitle: session.isAdmin ? "Manage tournament" : "View tournament"
+                ) {
+                    selectedID = featured.id
                 }
             }
             ForEach(rows) { tournament in
-                TournamentRow(tournament: tournament) {
-                    // TODO: open tournament detail
+                TournamentRow(tournament: tournament, trailingLabel: trailingLabel(for: tournament)) {
+                    selectedID = tournament.id
                 }
             }
         }
+    }
+
+    private func trailingLabel(for tournament: Tournament) -> String {
+        if tournament.status == .cancelled { return "Cancelled" }
+        if session.isAdmin { return "Manage ›" }
+        if store.isJoined(tournament) { return "Joined ›" }
+        return "Open ›"
     }
 
     private var emptyState: some View {
@@ -124,26 +125,9 @@ struct TournamentView: View {
             Text("Check back soon for new challenges.")
                 .font(.subheadline)
                 .foregroundColor(.gray)
-
-            #if DEBUG
-            Button("Add sample tournaments") { service.seedSampleTournaments() }
-                .padding(.top, 8)
-            #endif
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
-    }
-
-    private var background: some View {
-        LinearGradient(
-            colors: [
-                Color(red: 0.89, green: 0.95, blue: 0.92),
-                Color(red: 0.96, green: 0.95, blue: 0.91)
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .ignoresSafeArea()
     }
 
     private var headerBar: some View {
@@ -240,6 +224,7 @@ struct BadgePill: View {
 
 struct FeaturedTournamentCard: View {
     let tournament: Tournament
+    let buttonTitle: String
     let action: () -> Void
 
     var body: some View {
@@ -266,7 +251,7 @@ struct FeaturedTournamentCard: View {
                 .foregroundColor(.white.opacity(0.7))
 
             Button(action: action) {
-                Text("View tournament")
+                Text(buttonTitle)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -286,6 +271,7 @@ struct FeaturedTournamentCard: View {
 
 struct TournamentRow: View {
     let tournament: Tournament
+    let trailingLabel: String
     let action: () -> Void
 
     var body: some View {
@@ -294,7 +280,7 @@ struct TournamentRow: View {
                 HStack {
                     BadgePill(text: tournament.badge, style: tournament.badgeStyle)
                     Spacer()
-                    Text("Open ›")
+                    Text(trailingLabel)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.btTealText)
                 }
@@ -321,4 +307,6 @@ struct TournamentRow: View {
 
 #Preview {
     TournamentView()
+        .environmentObject(TournamentStore(seed: Tournament.demoSamples()))
+        .environmentObject(DemoSession())
 }
