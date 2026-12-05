@@ -12,8 +12,16 @@ struct ContentView: View {
     @State private var text = ""
 
     var body: some View {
-        VStack {
-            Text(text)
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text(text)
+
+                // TEMPORARY entry to Feature #10 until Profile (#11) is merged.
+                NavigationLink("Achievements & Progress") {
+                    AchievementsShowcaseView()
+                }
+                .buttonStyle(.borderedProminent)
+            }
         }
         .task {
             let ai = FirebaseAI.firebaseAI(backend: .googleAI())
