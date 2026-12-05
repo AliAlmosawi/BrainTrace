@@ -1,0 +1,57 @@
+//
+//  MatchRecord.swift
+//  BrainTrace
+//
+//  Feature #10 – Achievements & Progress
+//  Author: Mujtaba Albeladi (202408648)
+//
+
+import Foundation
+
+/// The four subjects shown on the mastery radar chart.
+enum QuizSubject: String, CaseIterable, Identifiable, Codable {
+    case logic = "Logic"
+    case science = "Science"
+    case history = "History"
+    case tech = "Tech"
+
+    var id: String { rawValue }
+}
+
+/// Where a match was played. Each value comes from another feature of the app.
+enum MatchMode: String, Codable {
+    case room = "Quiz room"            // #3 Create & Join Quiz Room
+    case tournament = "Tournament"     // #4 Tournaments
+    case botPractice = "Bot practice"  // #8 AI Coach & Bot Practice
+}
+
+/// One finished match. Achievements, level, streak and mastery
+/// are all calculated from a list of these.
+struct MatchRecord: Identifiable, Codable, Hashable {
+    let id: UUID
+    let date: Date
+    let subject: QuizSubject
+    let mode: MatchMode
+    /// 1 = easy, 2 = medium, 3 = hard, 4 = expert.
+    /// Matches the raw values of `Difficulty` in Feature 8 so the two can be joined after merging.
+    let difficultyLevel: Int
+    let questionsCorrect: Int
+    let questionsTotal: Int
+    let won: Bool
+
+    /// Share of questions answered correctly, 0.0 – 1.0.
+    var accuracy: Double {
+        guard questionsTotal > 0 else { return 0 }
+        return Double(questionsCorrect) / Double(questionsTotal)
+    }
+
+    /// "High-tier" = hard or expert with at least 70% correct.
+    var isHighTierSolve: Bool {
+        difficultyLevel >= 3 && accuracy >= 0.7
+    }
+
+    /// Every question correct.
+    var isPerfect: Bool {
+        questionsTotal > 0 && questionsCorrect == questionsTotal
+    }
+}
