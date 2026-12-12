@@ -7,14 +7,17 @@ struct BotPracticeView: View {
 
     @State private var round = 1
     @State private var question = QuestionBank.next(for: .medium)
+    @State private var usedIDs: Set<UUID> = []
     @State private var selected: Int?
     @State private var showHint = false
+    @State private var hintText: String?
+    @State private var loadingHint = false
     @State private var guided = false
     @State private var myScore = 0
     @State private var botScore = 0
     @State private var botGotItRight = false
     @State private var finished = false
-    @State private var usedIDs: Set<UUID> = []
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
@@ -22,6 +25,7 @@ struct BotPracticeView: View {
             }
             .padding()
         }
+        .background(Color.btBackground.ignoresSafeArea())
     }
 
     // MARK: - Game
@@ -30,66 +34,95 @@ struct BotPracticeView: View {
             HStack {
                 Text(guided ? "Guided practice" : "Practice match")
                     .font(.headline)
+                    .foregroundStyle(Color.btTextDark)
                 Spacer()
-                Text("Unranked · Untimed")
-                    .font(.caption)
+                chip("Unranked · Untimed")
             }
+
             Text("Question \(round) of \(totalRounds)")
                 .font(.subheadline)
+                .foregroundStyle(Color.btTextMuted)
             Text("You \(myScore)  •  \(botName) \(botScore)")
                 .font(.headline)
+                .foregroundStyle(Color.btPrimary)
 
             Text(question.text)
-                .font(.title3)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.btTextDark)
                 .multilineTextAlignment(.center)
+                .padding(.vertical, 8)
 
             ForEach(question.options.indices, id: \.self) { i in
                 Button {
                     choose(i)
                 } label: {
-                    Text("\(letters[i])   \(question.options[i])")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(background(for: i))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    HStack(spacing: 12) {
+                        Text(letters[i])
+                            .font(.headline)
+                            .foregroundStyle(Color.btPrimary)
+                            .frame(width: 28, height: 28)
+                            .background(Color.btMint)
+                            .clipShape(Circle())
+                        Text(question.options[i])
+                            .foregroundStyle(Color.btTextDark)
+                        Spacer()
+                    }
+                    .padding()
+                    .background(fill(for: i))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(border(for: i), lineWidth: 1.5)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
-                .disabled(selected != nil)
             }
 
             if selected == nil {
                 if showHint || guided {
-                    infoCard(title: "💡 AI Hint", text: question.hint)
+                    infoCard(title: "💡 AI Hint", text: hintText ?? question.hint)
                 }
-                Button("AI Hint") { showHint = true }
-                    .buttonStyle(.bordered)
-                    .disabled(showHint || guided)
+                Button(loadingHint ? "Thinking..." : "AI Hint") {
+                    Task { await loadHint() }
+                }
+                .buttonStyle(BPSecondaryButtonStyle())
+                .disabled(showHint || guided || loadingHint)
+                .opacity((showHint || guided || loadingHint) ? 0.5 : 1)
             } else {
                 infoCard(title: "Explanation", text: question.explanation)
                 Text(botGotItRight ? "\(botName) got it right" : "\(botName) got it wrong")
                     .font(.subheadline)
+                    .foregroundStyle(Color.btTextMuted)
                 Button(round == totalRounds ? "Finish" : "Next") { advance() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(BPPrimaryButtonStyle())
             }
+        }
+        .task(id: question.id) {
+            if guided { await loadHint() }
         }
     }
 
     // MARK: - Summary
     private var summary: some View {
         VStack(spacing: 16) {
-            Text("Practice finished").font(.title)
+            Text("Practice finished")
+                .font(.title.weight(.bold))
+                .foregroundStyle(Color.btTextDark)
             Text("You \(myScore) - \(botScore) \(botName)")
                 .font(.headline)
-            Text(resultText).font(.title2)
+                .foregroundStyle(Color.btPrimary)
+            Text(resultText)
+                .font(.title2)
+                .foregroundStyle(Color.btTextDark)
 
             if myScore < botScore && !guided {
                 infoCard(title: "Tough match?",
                          text: "Try guided practice: hints are shown for you. No pressure, no ranking.")
                 Button("Try guided practice") { startMatch(guided: true) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(BPPrimaryButtonStyle())
             }
             Button("Play again") { startMatch(guided: false) }
-                .buttonStyle(.bordered)
+                .buttonStyle(BPSecondaryButtonStyle())
         }
     }
 
@@ -100,26 +133,47 @@ struct BotPracticeView: View {
     }
 
     // MARK: - Pieces
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Color.btPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.btMint)
+            .clipShape(Capsule())
+    }
+
     private func infoCard(title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Color.btPrimary)
             Text(text)
+                .foregroundStyle(Color.btTextDark)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(Color.gray.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .background(Color.btMint)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func background(for i: Int) -> Color {
-        guard let s = selected else { return Color.gray.opacity(0.15) }
-        if i == question.correctIndex { return Color.green.opacity(0.35) }
-        if i == s { return Color.red.opacity(0.35) }
-        return Color.gray.opacity(0.15)
+    private func fill(for i: Int) -> Color {
+        guard let s = selected else { return Color.white }
+        if i == question.correctIndex { return Color.btMint }
+        if i == s { return Color.btStreakBG }
+        return Color.white
+    }
+
+    private func border(for i: Int) -> Color {
+        guard let s = selected else { return Color.btTextMuted.opacity(0.25) }
+        if i == question.correctIndex { return Color.btPrimary }
+        if i == s { return Color.btStreakText }
+        return Color.btTextMuted.opacity(0.25)
     }
 
     // MARK: - Logic
     private func choose(_ i: Int) {
+        guard selected == nil else { return }
         selected = i
         if i == question.correctIndex { myScore += 1 }
         botGotItRight = Bool.random()   // placeholder, Feature 7 will tie this to difficulty
@@ -130,11 +184,13 @@ struct BotPracticeView: View {
         if round == totalRounds {
             finished = true
         } else {
-            round += 1
             usedIDs.insert(question.id)
+            round += 1
             question = QuestionBank.next(for: .medium, excluding: usedIDs)
             selected = nil
             showHint = false
+            hintText = nil
+            loadingHint = false
         }
     }
 
@@ -145,9 +201,47 @@ struct BotPracticeView: View {
         botScore = 0
         selected = nil
         showHint = false
+        hintText = nil
+        loadingHint = false
         finished = false
         usedIDs = []
         question = QuestionBank.next(for: .medium)
+    }
+
+    private func loadHint() async {
+        showHint = true
+        loadingHint = true
+        let q = question
+        let text = await HintService.hint(for: q)
+        if q.id == question.id {          // ignore late replies for an old question
+            hintText = text
+            loadingHint = false
+        }
+    }
+}
+
+// MARK: - Button styles (private to this file)
+private struct BPPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.white)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(Color.btPrimary.opacity(configuration.isPressed ? 0.8 : 1))
+            .clipShape(Capsule())
+    }
+}
+
+private struct BPSecondaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(Color.btPrimary)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(Color.btMint.opacity(configuration.isPressed ? 0.7 : 1))
+            .clipShape(Capsule())
     }
 }
 
