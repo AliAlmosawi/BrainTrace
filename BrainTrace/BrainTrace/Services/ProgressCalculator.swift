@@ -39,6 +39,8 @@ struct TraceEntry: Identifiable {
     let subject: QuizSubject
     let title: String
     let detail: String
+    let masteryBefore: Int
+    let masteryAfter: Int
     let masteryChange: Int
 }
 
@@ -48,9 +50,12 @@ enum ProgressCalculator {
 
     /// 10 XP per correct answer × difficulty, plus 25 XP per win.
     static func experience(from records: [MatchRecord]) -> Int {
-        records.reduce(0) { total, record in
-            total + record.questionsCorrect * record.difficultyLevel * 10 + (record.won ? 25 : 0)
-        }
+        records.reduce(0) { $0 + experience(for: $1) }
+    }
+
+    /// XP earned by one match.
+    static func experience(for record: MatchRecord) -> Int {
+        record.questionsCorrect * record.difficultyLevel * 10 + (record.won ? 25 : 0)
     }
 
     /// Every 300 XP is one level, starting at level 1.
@@ -185,7 +190,10 @@ enum ProgressCalculator {
                 date: record.date,
                 subject: record.subject,
                 title: "\(dayLabel(for: record.date)) · \(record.subject.rawValue) \(record.mode.rawValue.lowercased())",
-                detail: "\(record.questionsCorrect)/\(record.questionsTotal) correct · Mastery \(masteryAfter) (\(sign)\(change))",
+                detail: "\(record.questionsCorrect)/\(record.questionsTotal) correct · Mastery \(masteryAfter) (\(sign)\(change))"
+                    + (record.wentToTieBreaker ? " · Tie-breaker" : ""),
+                masteryBefore: masteryBefore,
+                masteryAfter: masteryAfter,
                 masteryChange: change
             ))
         }
@@ -208,6 +216,7 @@ enum ProgressCalculator {
         let logicHighTier = records.filter { $0.subject == .logic && $0.isHighTierSolve }.count
         let subjectsPlayed = Set(records.map { $0.subject }).count
         let tournamentMatches = records.filter { $0.mode == .tournament }.count
+        let tieBreakerWins = records.filter { $0.tieBreakerWon == true }.count
 
         return [
             Achievement(id: "logic-vanguard", title: "Logic Vanguard",
@@ -228,6 +237,9 @@ enum ProgressCalculator {
             Achievement(id: "tournament-regular", title: "Tournament Regular",
                         detail: "Play 5 tournament matches", iconName: "flag.checkered",
                         target: 5, progress: tournamentMatches),
+            Achievement(id: "clutch-finisher", title: "Clutch Finisher",
+                        detail: "Win a tie-breaker", iconName: "bolt.shield",
+                        target: 1, progress: tieBreakerWins),
             Achievement(id: "history-buff", title: "History Buff",
                         detail: "Reach 60 mastery in History", iconName: "books.vertical",
                         target: 60, progress: mastery(of: .history, in: records)),

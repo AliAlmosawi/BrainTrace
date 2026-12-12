@@ -21,7 +21,8 @@ protocol AchievementServiceProtocol {
 final class AchievementService: AchievementServiceProtocol {
 
     func fetchMatchHistory() async throws -> [MatchRecord] {
-        Self.sampleHistory(relativeTo: Date())
+        // Sprint 2: shared in-app store, so tie-breaker results appear here.
+        MatchHistoryStore.shared.records
     }
 
     /// (days ago, subject, mode, difficulty 1–4, correct, total, won)
@@ -72,7 +73,9 @@ final class AchievementService: AchievementServiceProtocol {
                                difficultyLevel: difficulty,
                                questionsCorrect: correct,
                                questionsTotal: total,
-                               won: won)
+                               won: won,
+                               // One sample match went to a tie-breaker and was lost.
+                               tieBreakerWon: (daysAgo == 3 && subject == .history) ? false : nil)
         }
     }
 }

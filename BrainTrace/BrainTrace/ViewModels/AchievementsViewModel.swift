@@ -19,7 +19,7 @@ final class AchievementsViewModel: ObservableObject {
     @Published private(set) var achievements: [Achievement] = []
     @Published private(set) var pinnedIDs: [String] = []
     @Published var selectedPeriod: MasteryPeriod = .thirtyDays
-    @Published private(set) var isLoading = false
+    @Published private(set) var isLoading = true
     @Published private(set) var errorMessage: String?
 
     /// Placeholder until Log In & Account Setup (#1) is merged.
@@ -27,11 +27,10 @@ final class AchievementsViewModel: ObservableObject {
     let username = "@mujtaba"
 
     /// Most badges a player can pin to the showcase.
-    let maxPinned = 3
+    let maxPinned = ShowcaseStorage.maxPinned
 
     private let service: AchievementServiceProtocol
     private let defaults: UserDefaults
-    private let pinnedKey = "achievements.pinnedIDs"
 
     init(service: AchievementServiceProtocol = AchievementService(),
          defaults: UserDefaults = .standard) {
@@ -48,6 +47,7 @@ final class AchievementsViewModel: ObservableObject {
             records = try await service.fetchMatchHistory()
             achievements = ProgressCalculator.achievements(from: records)
             pinnedIDs = loadPinnedIDs()
+            savePinnedIDs()   // so first-visit defaults are stored too
         } catch {
             errorMessage = "Couldn't load your progress. \(error.localizedDescription)"
         }
@@ -98,6 +98,11 @@ final class AchievementsViewModel: ObservableObject {
 
     /// e.g. "Logic +12 this month"
     var biggestGainText: String? {
+        // All time has no earlier period to compare with, so show the strongest subject instead.
+        if selectedPeriod == .allTime {
+            guard let best = masteryScores.max(by: { $0.value < $1.value }), best.value > 0 else { return nil }
+            return "Strongest: \(best.key.rawValue) \(best.value)"
+        }
         guard let gain = ProgressCalculator.biggestGain(in: records,
                                                         since: selectedPeriod.startDate(from: Date())) else { return nil }
         let suffix: String
@@ -115,6 +120,11 @@ final class AchievementsViewModel: ObservableObject {
         }
         let format = Date.FormatStyle().day().month(.abbreviated)
         return "\(start.formatted(format))–\(Date().formatted(format)) · Accuracy, difficulty & consistency"
+    }
+
+    /// The full record behind a recent-trace row, for the match detail screen.
+    func record(for entry: TraceEntry) -> MatchRecord? {
+        records.first { $0.id == entry.id }
     }
 
     // MARK: - Editing the showcase
@@ -140,7 +150,7 @@ final class AchievementsViewModel: ObservableObject {
     /// Saved on the device for now; moves to the player's Firestore profile next sprint.
     private func loadPinnedIDs() -> [String] {
         let unlockedIDs = Set(unlockedAchievements.map { $0.id })
-        if let saved = defaults.stringArray(forKey: pinnedKey) {
+        if let saved = ShowcaseStorage.load(defaults) {
             return saved.filter { unlockedIDs.contains($0) }
         }
         // First visit: pin the first unlocked badges.
@@ -148,6 +158,32 @@ final class AchievementsViewModel: ObservableObject {
     }
 
     private func savePinnedIDs() {
-        defaults.set(pinnedIDs, forKey: pinnedKey)
+        ShowcaseStorage.save(pinnedIDs, defaults)
+    }
+}
+
+/// Where pinned badge IDs are kept. Shared so Tie Breaker can pin a badge it just unlocked.
+/// Saved on the device for now; moves to the player's Firestore profile in Sprint 3.
+enum ShowcaseStorage {
+    static let key = "achievements.pinnedIDs"
+    static let maxPinned = 3
+
+    static func load(_ defaults: UserDefaults = .standard) -> [String]? {
+        defaults.stringArray(forKey: key)
+    }
+
+    static func save(_ ids: [String], _ defaults: UserDefaults = .standard) {
+        defaults.set(ids, forKey: key)
+    }
+
+    /// Pins a badge if there is room. Returns false when the showcase is already full.
+    @discardableResult
+    static func pin(_ id: String, defaults: UserDefaults = .standard) -> Bool {
+        var ids = load(defaults) ?? []
+        guard !ids.contains(id) else { return true }
+        guard ids.count < maxPinned else { return false }
+        ids.append(id)
+        save(ids, defaults)
+        return true
     }
 }

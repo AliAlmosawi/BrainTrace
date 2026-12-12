@@ -38,6 +38,11 @@ struct MatchRecord: Identifiable, Codable, Hashable {
     let questionsCorrect: Int
     let questionsTotal: Int
     let won: Bool
+    /// nil = the match did not go to a tie-breaker (#9).
+    /// true / false = it did, and the player won / lost it.
+    var tieBreakerWon: Bool? = nil
+
+    var wentToTieBreaker: Bool { tieBreakerWon != nil }
 
     /// Share of questions answered correctly, 0.0 – 1.0.
     var accuracy: Double {
