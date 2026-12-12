@@ -79,3 +79,17 @@ struct BrandHeader: View {
         .padding(.vertical, 10)
     }
 }
+
+func clockText(_ seconds: Int) -> String {
+    String(format: "%02d:%02d", seconds / 60, seconds % 60)
+}
+
+extension View {
+    /// White (or tinted) rounded card used across the tournament screens.
+    func btCard(fill: Color = .white) -> some View {
+        self
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 20).fill(fill))
+    }
+}

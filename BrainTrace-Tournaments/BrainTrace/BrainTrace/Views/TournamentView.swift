@@ -7,6 +7,7 @@
 
 
 import SwiftUI
+import Combine
 
 // MARK: - Small types
 
@@ -35,12 +36,12 @@ struct TournamentView: View {
         let all = store.tournaments.sorted { $0.startsAt < $1.startsAt }
         switch selectedFilter {
         case .upcoming:
-            return all.filter { $0.status == .published || $0.status == .live }
+            return all.filter { [.upcoming, .lobbyOpen, .live].contains($0.currentPhase) }
         case .myEvents:
             // Admins "host" everything for now; players see what they joined.
             return all.filter { session.isAdmin || store.isJoined($0) }
         case .completed:
-            return Array(all.filter { $0.status == .completed }.reversed())
+            return Array(all.filter { $0.currentPhase == .ended }.reversed())
         }
     }
 
@@ -108,7 +109,7 @@ struct TournamentView: View {
     }
 
     private func trailingLabel(for tournament: Tournament) -> String {
-        if tournament.status == .cancelled { return "Cancelled" }
+        if tournament.isCancelled { return "Cancelled" }
         if session.isAdmin { return "Manage ›" }
         if store.isJoined(tournament) { return "Joined ›" }
         return "Open ›"
