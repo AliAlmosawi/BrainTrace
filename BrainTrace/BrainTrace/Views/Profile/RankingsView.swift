@@ -1,0 +1,199 @@
+//
+//  RankingsView.swift
+//  BrainTrace
+//
+//  Created by Huzaifa Suhail on 12/12/2026.
+//
+
+import SwiftUI
+
+struct RankingsView: View {
+    @Bindable var viewModel: ProfileViewModel
+    @State private var showPeriodSheet = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Curiosity has company")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(Color.btTextDark)
+                    Text("October season · Ends in 9 days")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.btTextMuted)
+                }
+                .padding(.top, 8)
+
+                filterChips
+                highlightCard
+                leaderboardList
+
+                Text(viewModel.footnote)
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+
+                if viewModel.audience == .friends {
+                    ShareLink(item: "Join me on Brain Trace! Add \(viewModel.profile.handle) to compete.") {
+                        Text("Invite friends")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.btPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.btMint, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+        .btScreenBackground()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Brain Trace").font(.subheadline.weight(.semibold))
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink("Rules") { RankingRulesView() }
+                    .font(.subheadline)
+            }
+        }
+        .sheet(isPresented: $showPeriodSheet) {
+            PeriodPickerSheet(selected: $viewModel.period, audience: viewModel.audience)
+        }
+    }
+
+    // MARK: Pieces
+
+    private var filterChips: some View {
+        HStack(spacing: 8) {
+            ForEach(RankingAudience.allCases) { audience in
+                Button { viewModel.audience = audience } label: {
+                    Text(audience.rawValue)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(viewModel.audience == audience ? .white : Color.btPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(viewModel.audience == audience ? Color.btPrimary : Color.btMint,
+                                    in: Capsule())
+                }
+            }
+            Spacer()
+            Button { showPeriodSheet = true } label: {
+                Label(viewModel.period.shortName, systemImage: "calendar")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.btPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.btMint, in: Capsule())
+            }
+            .accessibilityLabel("Period: \(viewModel.period.shortName)")
+        }
+    }
+
+    private var highlightCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.up.right")
+                .foregroundStyle(Color.btPrimary)
+                .frame(width: 40, height: 40)
+                .background(Color.btMint, in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(viewModel.highlightTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                Text(viewModel.highlightDetail)
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+            }
+            Spacer()
+            if viewModel.audience == .global {
+                Label("12", systemImage: "arrow.up")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.btPrimary)
+            }
+        }
+        .btCard()
+    }
+
+    private var leaderboardList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(viewModel.listTitle)
+                    .font(.headline)
+                    .foregroundStyle(Color.btTextDark)
+                Spacer()
+                Text(viewModel.audience == .global ? "Season points" : viewModel.period.shortName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.btPrimary)
+            }
+            VStack(spacing: 0) {
+                let entries = viewModel.rankedLeaderboard
+                ForEach(entries) { ranked in
+                    LeaderboardRow(ranked: ranked)
+                    if ranked.id != entries.last?.id { Divider() }
+                }
+            }
+            .btCard()
+        }
+    }
+}
+
+// MARK: - Period filter sheet (Figma screen 07)
+struct PeriodPickerSheet: View {
+    @Binding var selected: RankingPeriod
+    let audience: RankingAudience
+    @State private var pending: RankingPeriod = .thisMonth
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Choose a period").font(.headline)
+                Spacer()
+                Button("Close") { dismiss() }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.btPrimary)
+            }
+            Text("Audience stays \(audience.rawValue). Choose which points to show.")
+                .font(.caption)
+                .foregroundStyle(Color.btTextMuted)
+
+            ForEach(RankingPeriod.allCases) { period in
+                Button { pending = period } label: {
+                    HStack {
+                        if pending == period {
+                            Image(systemName: "checkmark").foregroundStyle(Color.btPrimary)
+                        }
+                        Text(period.rawValue)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.btTextDark)
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(pending == period ? Color.btMint : Color.white,
+                                in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(pending == period ? Color.btPrimary : Color.btTextMuted.opacity(0.3))
+                    )
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button("Cancel") { dismiss() }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(Color.btMint, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(Color.btPrimary)
+                Button("Apply \(pending.shortName)") {
+                    selected = pending
+                    dismiss()
+                }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(Color.btPrimary, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(20)
+        .onAppear { pending = selected }
+        .presentationDetents([.medium])
+    }
+}
