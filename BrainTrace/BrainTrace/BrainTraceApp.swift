@@ -26,9 +26,18 @@ struct BrainTraceApp: App {
       }
     
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @State private var auth = AuthService()   // shared auth state for the whole app
+    @State private var appState = AppState() // Normal run vs Testing mode
+    @State private var tournaments = TournamentStore(seed: Tournament.demoSamples())
+    @State private var demoSession = DemoSession()   // DEMO ONLY: Player/Admin switch
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environment(auth)
+                .environment(appState)
+                .environment(tournaments)
+                .environment(demoSession)
         }
     }
 }

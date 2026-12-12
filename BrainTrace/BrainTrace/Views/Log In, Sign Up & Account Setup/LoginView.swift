@@ -1,0 +1,145 @@
+//
+//  LoginView.swift
+//  BrainTrace
+//
+//  Created by 202405483 on 04/12/2026.
+//
+
+import SwiftUI
+
+// Figma: 02 / Log in → Dashboard
+struct LoginView: View {
+    @Environment(AuthService.self) private var auth
+    @State private var email = ""       // only lives while this page is open
+    @State private var password = ""    // never stored; sent only to Firebase
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        ZStack {
+            BrainTraceBackground()
+
+            VStack(spacing: 0) {
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+
+                        BTEyebrow(text: "WELCOME BACK")
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Pick up your trace.")
+                                .font(.largeTitle).bold()
+                                .foregroundStyle(Color.btInk)
+                            Text("Log in to play, learn, and keep your progress.")
+                                .foregroundStyle(Color.btMuted)
+                        }
+
+                        // Dark hero info card
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("A little curiosity.\nA new possibility.")
+                                .font(.title2).bold()
+                                .foregroundStyle(.white)
+                            Text("Your rooms, learning history, and AI Coach — together again.")
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color.btPrimaryDark)
+                        )
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Email").font(.subheadline).bold()
+                                .foregroundStyle(Color.btInk)
+                            TextField("ari@example.com", text: $email)
+                                .keyboardType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .btTextFieldStyle()
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Password").font(.subheadline).bold()
+                                .foregroundStyle(Color.btInk)
+                            SecureField("Enter your password", text: $password)
+                                .btTextFieldStyle()
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+
+                        HStack {
+                            Spacer()
+                            NavigationLink("Forgot password?") {
+                                ForgotPasswordView()
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.btPrimary)
+                        }
+                    }
+                    .padding()
+                }
+
+                VStack(spacing: 12) {
+                    Button {
+                        logIn()
+                    } label: {
+                        if isLoading {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Log in")
+                        }
+                    }
+                    .buttonStyle(BTPrimaryButtonStyle())
+                    .disabled(isLoading)
+
+                    NavigationLink {
+                        SignUpView()
+                    } label: {
+                        Text("New here? Sign up")
+                    }
+                    .buttonStyle(BTSecondaryButtonStyle())
+                }
+                .padding()
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: email) { errorMessage = nil }
+        .onChange(of: password) { errorMessage = nil }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Brain Trace").font(.headline)
+                    .foregroundStyle(Color.btInk)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink("Sign up") {
+                    SignUpView()
+                }
+                .foregroundStyle(Color.btPrimary)
+            }
+        }
+    }
+
+    // On success RootView sees the signed-in user and switches to Home.
+    private func logIn() {
+        errorMessage = nil
+        isLoading = true
+        Task {
+            defer { isLoading = false }
+            do {
+                try await auth.signIn(email: email, password: password)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+#Preview {
+    NavigationStack { LoginView() }
+        .environment(AuthService())
+}
