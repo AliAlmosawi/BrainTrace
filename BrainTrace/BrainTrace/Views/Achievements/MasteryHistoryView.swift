@@ -89,7 +89,14 @@ struct MasteryHistoryView: View {
 
             VStack(spacing: 0) {
                 ForEach(viewModel.recentTrace) { entry in
-                    TraceRow(entry: entry)
+                    NavigationLink {
+                        if let record = viewModel.record(for: entry) {
+                            MatchDetailView(record: record, entry: entry)
+                        }
+                    } label: {
+                        TraceRow(entry: entry)
+                    }
+                    .buttonStyle(.plain)
                     if entry.id != viewModel.recentTrace.last?.id {
                         Divider().padding(.leading, 56)
                     }
@@ -126,8 +133,13 @@ struct TraceRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .padding(.top, 8)
         }
         .padding(14)
+        .contentShape(Rectangle())
     }
 }
 

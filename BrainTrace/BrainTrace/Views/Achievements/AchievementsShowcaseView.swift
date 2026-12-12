@@ -22,8 +22,9 @@ struct AchievementsShowcaseView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 } else if let message = viewModel.errorMessage {
-                    Text(message)
-                        .foregroundStyle(.red)
+                    errorState(message)
+                } else if viewModel.records.isEmpty {
+                    emptyState
                 } else {
                     levelCard
                     showcaseSection
@@ -36,9 +37,8 @@ struct AchievementsShowcaseView: View {
         .navigationTitle("Brain Trace")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if viewModel.records.isEmpty {
-                await viewModel.load()
-            }
+            // Reload on every visit so new matches (e.g. a tie-breaker) show up.
+            await viewModel.load()
         }
         .sheet(isPresented: $isEditingShowcase) {
             EditShowcaseView(viewModel: viewModel)
@@ -58,6 +58,39 @@ struct AchievementsShowcaseView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(message)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button("Try again") {
+                Task { await viewModel.load() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(AchievementTheme.teal)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 40)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.largeTitle)
+                .foregroundStyle(AchievementTheme.teal)
+            Text("No matches yet")
+                .font(.headline)
+            Text("Play your first match to start earning XP and badges.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 40)
     }
 
     private var levelCard: some View {

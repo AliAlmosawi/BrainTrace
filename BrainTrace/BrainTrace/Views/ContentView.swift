@@ -12,16 +12,11 @@ struct ContentView: View {
     @State private var text = ""
 
     var body: some View {
+        // TEMPORARY (Features #9 and #10): show the feature hub instead of the Gemini test text.
+        // The Gemini test below still runs and prints its result to the console.
+        // On merge, keep main's version of this file and drop this change.
         NavigationStack {
-            VStack(spacing: 24) {
-                Text(text)
-
-                // TEMPORARY entry to Feature #10 until Profile (#11) is merged.
-                NavigationLink("Achievements & Progress") {
-                    AchievementsShowcaseView()
-                }
-                .buttonStyle(.borderedProminent)
-            }
+            FeatureDemoHubView()
         }
         .task {
             let ai = FirebaseAI.firebaseAI(backend: .googleAI())
