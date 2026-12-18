@@ -27,7 +27,7 @@ actor HintCache {
     }
 
     // Stable key: the question id changes on every launch, the text does not
-    private static func key(for question: Question) -> String {
+    static func key(for question: Question) -> String {
         question.text + "|" + question.options.joined(separator: "|")
     }
 }

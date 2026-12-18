@@ -4,13 +4,20 @@ import FirebaseAILogic
 
 enum HintService {
     static func hint(for question: Question) async -> String {
-        // 1) Already asked the AI for this question before? Reuse it.
+        // 1) This device already has it
         if let cached = await HintCache.shared.hint(for: question) {
-            print("Hint cache hit")
+            print("Hint cache hit (device)")
             return cached
         }
 
-        // 2) In Xcode Previews Firebase is not configured, so use the static hint
+        // 2) Somebody in the group already asked the AI
+        if let shared = await HintStore.load(for: question) {
+            print("Hint from shared store (Firestore)")
+            await HintCache.shared.save(shared, for: question)
+            return shared
+        }
+
+        // 3) In Xcode Previews Firebase is not configured, so use the static hint
         guard FirebaseApp.app() != nil else { return question.hint }
 
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
@@ -30,9 +37,10 @@ enum HintService {
             let text = (response.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return question.hint }
 
-            // 3) Only real AI answers are saved, so a failed request is retried next time
+            // 4) Only real AI answers are saved, on the device and in Firestore
             await HintCache.shared.save(text, for: question)
-            print("Hint from Gemini (saved)")
+            HintStore.save(text, for: question)
+            print("Hint from Gemini (saved to device and Firestore)")
             return text
         } catch {
             print("Hint error: \(error)")
