@@ -1,16 +1,16 @@
-//
-//  HintService.swift
-//  BrainTrace
-//
-//  Created by Ali Hubail on 12/12/26.
-//
-
+import Foundation
 import FirebaseCore
 import FirebaseAILogic
 
 enum HintService {
     static func hint(for question: Question) async -> String {
-        // In Xcode Previews Firebase is not configured, so use the static hint
+        // 1) Already asked the AI for this question before? Reuse it.
+        if let cached = await HintCache.shared.hint(for: question) {
+            print("Hint cache hit")
+            return cached
+        }
+
+        // 2) In Xcode Previews Firebase is not configured, so use the static hint
         guard FirebaseApp.app() != nil else { return question.hint }
 
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
@@ -27,7 +27,13 @@ enum HintService {
 
         do {
             let response = try await model.generateContent(prompt)
-            return response.text ?? question.hint
+            let text = (response.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return question.hint }
+
+            // 3) Only real AI answers are saved, so a failed request is retried next time
+            await HintCache.shared.save(text, for: question)
+            print("Hint from Gemini (saved)")
+            return text
         } catch {
             print("Hint error: \(error)")
             return question.hint
