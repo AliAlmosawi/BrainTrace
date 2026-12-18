@@ -5,6 +5,8 @@ struct BotPracticeView: View {
     private let botName = "BrainBot"
     private let letters = ["A", "B", "C", "D"]
 
+    @StateObject private var engine = AdaptiveDifficultyEngine()
+
     @State private var round = 1
     @State private var question = QuestionBank.next(for: .medium)
     @State private var usedIDs: Set<UUID> = []
@@ -39,7 +41,7 @@ struct BotPracticeView: View {
                 chip("Unranked · Untimed")
             }
 
-            Text("Question \(round) of \(totalRounds)")
+            Text("Question \(round) of \(totalRounds) · \(question.difficulty.title)")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextMuted)
             Text("You \(myScore)  •  \(botName) \(botScore)")
@@ -91,6 +93,9 @@ struct BotPracticeView: View {
             } else {
                 infoCard(title: "Explanation", text: question.explanation)
                 Text(botGotItRight ? "\(botName) got it right" : "\(botName) got it wrong")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.btTextMuted)
+                Text("Next question level: \(engine.current.title)")
                     .font(.subheadline)
                     .foregroundStyle(Color.btTextMuted)
                 Button(round == totalRounds ? "Finish" : "Next") { advance() }
@@ -175,8 +180,10 @@ struct BotPracticeView: View {
     private func choose(_ i: Int) {
         guard selected == nil else { return }
         selected = i
-        if i == question.correctIndex { myScore += 1 }
-        botGotItRight = Bool.random()   // placeholder, Feature 7 will tie this to difficulty
+        let correct = i == question.correctIndex
+        if correct { myScore += 1 }
+        engine.record(correct: correct)
+        botGotItRight = BotPlayer.answersCorrectly(at: question.difficulty)
         if botGotItRight { botScore += 1 }
     }
 
@@ -186,7 +193,7 @@ struct BotPracticeView: View {
         } else {
             usedIDs.insert(question.id)
             round += 1
-            question = QuestionBank.next(for: .medium, excluding: usedIDs)
+            question = QuestionBank.next(for: engine.current, excluding: usedIDs)
             selected = nil
             showHint = false
             hintText = nil
@@ -205,7 +212,8 @@ struct BotPracticeView: View {
         loadingHint = false
         finished = false
         usedIDs = []
-        question = QuestionBank.next(for: .medium)
+        // The engine is not reset: the player's level carries over between matches
+        question = QuestionBank.next(for: engine.current)
     }
 
     private func loadHint() async {
