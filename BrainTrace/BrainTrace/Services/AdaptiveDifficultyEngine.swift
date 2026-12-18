@@ -1,11 +1,20 @@
 import Foundation
 import Combine
+
+enum LevelChange: Equatable {
+    case up(Difficulty)
+    case down(Difficulty)
+}
+
 final class AdaptiveDifficultyEngine: ObservableObject {
     @Published private(set) var current: Difficulty
+    @Published private(set) var correctStreak = 0
+    @Published private(set) var wrongStreak = 0
+    @Published private(set) var lastChange: LevelChange?
+
     let floor: Difficulty
     let ceiling: Difficulty          // the player's challenge limit
-    private var correctStreak = 0
-    private var wrongStreak = 0
+    let streakNeeded = 2
 
     init(start: Difficulty = .medium,
          floor: Difficulty = .easy,
@@ -16,22 +25,25 @@ final class AdaptiveDifficultyEngine: ObservableObject {
     }
 
     func record(correct: Bool) {
+        lastChange = nil
         if correct {
             correctStreak += 1
             wrongStreak = 0
-            if correctStreak >= 2,
+            if correctStreak >= streakNeeded,
                let up = Difficulty(rawValue: current.rawValue + 1),
                up <= ceiling {
                 current = up
+                lastChange = .up(up)
                 correctStreak = 0
             }
         } else {
             wrongStreak += 1
             correctStreak = 0
-            if wrongStreak >= 2,
+            if wrongStreak >= streakNeeded,
                let down = Difficulty(rawValue: current.rawValue - 1),
                down >= floor {
                 current = down
+                lastChange = .down(down)
                 wrongStreak = 0
             }
         }

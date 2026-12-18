@@ -25,4 +25,11 @@ struct Question: Identifiable, Codable {
     let explanation: String
     let hint: String
     let difficulty: Difficulty
+
+    // Optional extras for richer feedback (a generated question can leave them out)
+    var secondHint: String? = nil
+    var skill: String? = nil
+    var trapTitle: String? = nil
+    var trapText: String? = nil
+    var whyNot: [String]? = nil      // one note per option, empty for the correct one
 }

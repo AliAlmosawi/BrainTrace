@@ -1,258 +1,558 @@
 import SwiftUI
 
 struct BotPracticeView: View {
-    private let totalRounds = 5
-    private let botName = "BrainBot"
+    private enum Stage { case setup, question, feedback, complete }
+
+    private struct AnswerRecord: Identifiable {
+        let id = UUID()
+        let question: Question
+        let chosen: Int
+        let correct: Bool
+    }
+
+    private struct OtherNote: Identifiable {
+        let id: String      // the option letter
+        let text: String
+    }
+
+    private let totalQuestions = 3
     private let letters = ["A", "B", "C", "D"]
 
-    @StateObject private var engine = AdaptiveDifficultyEngine()
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var round = 1
-    @State private var question = QuestionBank.next(for: .medium)
+    @ObservedObject var engine: AdaptiveDifficultyEngine
+    @ObservedObject var progress: PracticeProgress
+    var onShowCoach: () -> Void
+
+    @State private var stage: Stage
+    @State private var guided: Bool
+    @State private var index = 0
+    @State private var question: Question
     @State private var usedIDs: Set<UUID> = []
     @State private var selected: Int?
-    @State private var showHint = false
+    @State private var answers: [AnswerRecord] = []
+    @State private var hintStep = 0
     @State private var hintText: String?
     @State private var loadingHint = false
-    @State private var guided = false
-    @State private var myScore = 0
-    @State private var botScore = 0
-    @State private var botGotItRight = false
-    @State private var finished = false
+    @State private var hintsUsed = 0
+    @State private var showTopicAlert = false
+    @State private var showCoachSheet = false
+
+    init(engine: AdaptiveDifficultyEngine,
+         progress: PracticeProgress,
+         startGuided: Bool = false,
+         onShowCoach: @escaping () -> Void = {}) {
+        self.engine = engine
+        self.progress = progress
+        self.onShowCoach = onShowCoach
+        _guided = State(initialValue: startGuided)
+        _stage = State(initialValue: startGuided ? .question : .setup)
+        _question = State(initialValue: QuestionBank.next(for: engine.current))
+    }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                if finished { summary } else { game }
+            VStack(alignment: .leading, spacing: 16) {
+                switch stage {
+                case .setup: setupScreen
+                case .question: questionScreen
+                case .feedback: feedbackScreen
+                case .complete: completeScreen
+                }
             }
-            .padding()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .background(Color.btBackground.ignoresSafeArea())
+        .background(PracticeBackground().ignoresSafeArea())
+        .alert("More topics are coming", isPresented: $showTopicAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Questions on other topics will come from the AI Question Generator (Feature 6).")
+        }
+        .coachHintSheet(isPresented: $showCoachSheet,
+                        question: question,
+                        timerLine: "No timer · take your time")
     }
 
-    // MARK: - Game
-    private var game: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text(guided ? "Guided practice" : "Practice match")
-                    .font(.headline)
+    // MARK: - 01 Set up solo practice
+    private var setupScreen: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PracticeHeader(leadingSystemImage: "brain.head.profile",
+                           leadingAction: onShowCoach,
+                           trailingTitle: "Close",
+                           trailingAction: { dismiss() })
+
+            VStack(alignment: .leading, spacing: 6) {
+                PracticeTag(text: "SOLO PRACTICE")
+                Text("Meet your practice bot.")
+                    .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(Color.btTextDark)
-                Spacer()
-                chip("Unranked · Untimed")
+                Text("Build confidence before your next multiplayer match.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.btTextMuted)
+            }
+            .padding(.top, 12)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("LOW PRESSURE. REAL PROGRESS.")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.white.opacity(0.7))
+                Text("Just you, a bot,\nand a little curiosity.")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                Text("Unranked · No timer · Hints available")
+                    .font(.footnote)
+                    .foregroundStyle(Color.white.opacity(0.7))
+            }
+            .practiceCard(Color.btDeep, radius: 20)
+
+            VStack(spacing: 14) {
+                infoRow("Topic", QuestionBank.topic)
+                infoRow("Practice length", "\(totalQuestions) questions")
+                infoRow("Difficulty", "Levels \(engine.floor.rawValue)–\(engine.ceiling.rawValue)")
+                infoRow("Opponent", "Practice bot")
+            }
+            .practiceCard(Color.white)
+
+            Text("The bot is clearly labeled and practice never changes your season points. Your ceiling remains Level \(engine.ceiling.rawValue).")
+                .font(.footnote)
+                .foregroundStyle(Color.btTextMuted)
+
+            Button("Start bot practice") { startMatch(guided: false) }
+                .buttonStyle(BPPrimaryButtonStyle())
+            Button("Change topic") { showTopicAlert = true }
+                .buttonStyle(BPSecondaryButtonStyle())
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(Color.btTextDark)
+            Spacer()
+            Text(value)
+                .font(.subheadline)
+                .foregroundStyle(Color.btPrimary)
+        }
+    }
+
+    // MARK: - 02 Bot question / 03-04 Guided question
+    private var questionScreen: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if guided {
+                PracticeHeader(leadingSystemImage: "chevron.left",
+                               leadingAction: leaveSession,
+                               trailingTitle: "Exit",
+                               trailingAction: leaveSession)
+            } else {
+                PracticeHeader(leadingSystemImage: "brain.head.profile",
+                               leadingAction: onShowCoach,
+                               trailingTitle: "Close",
+                               trailingAction: { dismiss() })
             }
 
-            Text("Question \(round) of \(totalRounds) · \(question.difficulty.title)")
-                .font(.subheadline)
-                .foregroundStyle(Color.btTextMuted)
-            Text("You \(myScore)  •  \(botName) \(botScore)")
-                .font(.headline)
-                .foregroundStyle(Color.btPrimary)
+            if guided {
+                Text("Take your time")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(Color.btTextDark)
+                    .padding(.top, 12)
+                Text("AI Practice Match · Question \(index + 1) of \(totalQuestions)")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.btTextMuted)
+                PracticeTagChip(text: levelChipText)
+                PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
+                Text(question.text)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color.btTextDark)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    PracticeTag(text: "BOT PRACTICE · \(index + 1) OF \(totalQuestions)")
+                    Text("Think it through.")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(Color.btTextDark)
+                    Text("Logic · Level \(question.difficulty.rawValue) · Unranked")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.btTextMuted)
+                }
+                .padding(.top, 12)
 
-            Text(question.text)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.btTextDark)
-                .multilineTextAlignment(.center)
-                .padding(.vertical, 8)
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("You").foregroundStyle(Color.btTextDark)
+                        Spacer()
+                        Text("Learning").foregroundStyle(Color.btPrimary)
+                    }
+                    HStack {
+                        Text("Practice bot").foregroundStyle(Color.btTextDark)
+                        Spacer()
+                        Text("Ready").foregroundStyle(Color.btPrimary)
+                    }
+                }
+                .font(.footnote)
+                .practiceCard(Color.btMint.opacity(0.7))
+
+                Text(question.text)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Color.btTextDark)
+                    .practiceCard(Color.white, radius: 18)
+            }
+
+            // Guided practice shows the hint card; the normal match opens the coach sheet
+            if guided && hintStep > 0 { hintCard }
 
             ForEach(question.options.indices, id: \.self) { i in
                 Button {
-                    choose(i)
+                    selected = i
                 } label: {
-                    HStack(spacing: 12) {
-                        Text(letters[i])
-                            .font(.headline)
-                            .foregroundStyle(Color.btPrimary)
-                            .frame(width: 28, height: 28)
-                            .background(Color.btMint)
-                            .clipShape(Circle())
-                        Text(question.options[i])
-                            .foregroundStyle(Color.btTextDark)
-                        Spacer()
-                    }
-                    .padding()
-                    .background(fill(for: i))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(border(for: i), lineWidth: 1.5)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    PracticeOptionCard(letter: letter(i),
+                                       text: question.options[i],
+                                       look: selected == i ? .selected : .normal)
                 }
                 .buttonStyle(.plain)
             }
 
-            if selected == nil {
-                if showHint || guided {
-                    infoCard(title: "💡 AI Hint", text: hintText ?? question.hint)
-                }
-                Button(loadingHint ? "Thinking..." : "AI Hint") {
-                    Task { await loadHint() }
+            Button(guided ? "Check my reasoning" : "Check answer") { checkAnswer() }
+                .buttonStyle(BPPrimaryButtonStyle())
+                .disabled(selected == nil)
+                .opacity(selected == nil ? 0.5 : 1)
+
+            if !guided {
+                Button("Ask AI Coach for a hint") {
+                    if hintStep == 0 {          // count a hint once per question
+                        hintStep = 1
+                        hintsUsed += 1
+                    }
+                    showCoachSheet = true
                 }
                 .buttonStyle(BPSecondaryButtonStyle())
-                .disabled(showHint || guided || loadingHint)
-                .opacity((showHint || guided || loadingHint) ? 0.5 : 1)
-            } else {
-                infoCard(title: "Explanation", text: question.explanation)
-                Text(botGotItRight ? "\(botName) got it right" : "\(botName) got it wrong")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.btTextMuted)
-                Text("Next question level: \(engine.current.title)")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.btTextMuted)
-                Button(round == totalRounds ? "Finish" : "Next") { advance() }
-                    .buttonStyle(BPPrimaryButtonStyle())
             }
         }
         .task(id: question.id) {
-            if guided { await loadHint() }
+            if guided && stage == .question { await askHint() }
         }
     }
 
-    // MARK: - Summary
-    private var summary: some View {
-        VStack(spacing: 16) {
-            Text("Practice finished")
-                .font(.title.weight(.bold))
-                .foregroundStyle(Color.btTextDark)
-            Text("You \(myScore) - \(botScore) \(botName)")
-                .font(.headline)
-                .foregroundStyle(Color.btPrimary)
-            Text(resultText)
-                .font(.title2)
-                .foregroundStyle(Color.btTextDark)
+    private var hintCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(Color.bpLavenderText)
+                .frame(width: 32, height: 32)
+                .background(Color.white.opacity(0.7))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Guided hint · \(max(hintStep, 1)) of 2")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                Text("Start with the rule. Then apply it to the named example.")
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+                Text(loadingHint ? "Thinking…" : currentHint)
+                    .font(.caption.italic())
+                    .foregroundStyle(Color.btTextDark)
+                if hintStep == 1 && question.secondHint != nil && !loadingHint {
+                    Button("Show hint 2 of 2") {
+                        hintStep = 2
+                        hintsUsed += 1
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.btPrimary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .practiceCard(Color.bpLavender)
+    }
 
-            if myScore < botScore && !guided {
-                infoCard(title: "Tough match?",
-                         text: "Try guided practice: hints are shown for you. No pressure, no ranking.")
-                Button("Try guided practice") { startMatch(guided: true) }
+    private var currentHint: String {
+        hintStep == 2 ? (question.secondHint ?? question.hint) : (hintText ?? question.hint)
+    }
+
+    // MARK: - 04 Feedback (correct answer) and the incorrect branch
+    private var feedbackScreen: some View {
+        let chosen = selected ?? 0
+        let correct = chosen == question.correctIndex
+        return VStack(alignment: .leading, spacing: 14) {
+            PracticeHeader(leadingSystemImage: "chevron.left",
+                           leadingAction: leaveSession,
+                           trailingTitle: "Exit",
+                           trailingAction: leaveSession)
+
+            Text(correct ? "You followed the rule" : "A useful next step")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Color.btTextDark)
+                .padding(.top, 12)
+            Text("\(guided ? "AI Practice Match" : "Bot practice") · Question \(index + 1) of \(totalQuestions)")
+                .font(.subheadline)
+                .foregroundStyle(Color.btTextMuted)
+            PracticeTagChip(text: levelChipText)
+            PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
+
+            Text(question.text)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color.btTextDark)
+                .padding(.vertical, 4)
+
+            PracticeOptionCard(letter: letter(chosen),
+                               text: question.options[chosen],
+                               look: correct ? .correct : .wrong)
+
+            if correct {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.title3)
+                        .foregroundStyle(Color.btPrimary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("That’s sound reasoning")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.btTextDark)
+                        Text(question.explanation)
+                            .font(.footnote)
+                            .foregroundStyle(Color.btTextMuted)
+                    }
+                }
+                .practiceCard(Color.btMint.opacity(0.7), radius: 16)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(question.trapTitle ?? "Not quite — look again at the rule")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.bpRoseText)
+                    Text(question.trapText ?? question.explanation)
+                        .font(.footnote)
+                        .foregroundStyle(Color.btTextDark)
+                }
+                .practiceCard(Color.bpRose)
+
+                PracticeOptionCard(letter: letter(question.correctIndex),
+                                   text: question.options[question.correctIndex],
+                                   look: .correct)
+
+                Text(question.explanation)
+                    .font(.footnote)
+                    .foregroundStyle(Color.btTextMuted)
+            }
+
+            whyOthersCard
+
+            Button(index + 1 >= totalQuestions ? "Finish" : "Next question") { nextStep() }
+                .buttonStyle(BPPrimaryButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    private var whyOthersCard: some View {
+        let notes = otherNotes
+        if !notes.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Why the other answers don’t follow")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                ForEach(notes) { note in
+                    Text("\(note.id) · \(note.text)")
+                        .font(.footnote)
+                        .foregroundStyle(Color.btTextDark)
+                }
+            }
+            .practiceCard(Color.white, radius: 18)
+        }
+    }
+
+    private var otherNotes: [OtherNote] {
+        guard let all = question.whyNot else { return [] }
+        return question.options.indices.compactMap { i in
+            guard i != question.correctIndex, i < all.count, !all[i].isEmpty else { return nil }
+            return OtherNote(id: letter(i), text: all[i])
+        }
+    }
+
+    // MARK: - 06 Practice complete
+    private var completeScreen: some View {
+        let rows = skillRows
+        return VStack(alignment: .leading, spacing: 14) {
+            PracticeHeader(leadingSystemImage: "chevron.left",
+                           leadingAction: leaveSession,
+                           trailingTitle: "Done",
+                           trailingAction: leaveSession)
+
+            Text("There’s your spark")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Color.btTextDark)
+                .padding(.top, 12)
+            Text("\(guided ? "AI Practice Match" : "Bot practice") · \(answers.count) of \(totalQuestions) complete")
+                .font(.subheadline)
+                .foregroundStyle(Color.btTextMuted)
+
+            VStack(spacing: 8) {
+                Image(systemName: "leaf")
+                    .font(.title2)
+                    .foregroundStyle(Color.btPrimary)
+                Text("\(answers.count) ideas. Clearer thinking.")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color.btTextDark)
+                    .multilineTextAlignment(.center)
+                Text("\(correctCount) of \(answers.count) correct, with \(hintsUsed) \(hintsUsed == 1 ? "guided hint" : "guided hints").")
+                    .font(.footnote)
+                    .foregroundStyle(Color.btTextDark)
+                PracticeTagChip(text: "UNRANKED · NO RANKING CHANGE")
+            }
+            .frame(maxWidth: .infinity)
+            .practiceCard(Color.btMint, radius: 20)
+
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Your reasoning, strengthened")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                ForEach(rows.indices, id: \.self) { i in
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Color.btPrimary)
+                            .frame(width: 30, height: 30)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(Color.btPrimary.opacity(0.5), lineWidth: 1)
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rows[i].title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.btTextDark)
+                            Text(rows[i].detail)
+                                .font(.caption)
+                                .foregroundStyle(Color.btTextMuted)
+                        }
+                    }
+                }
+            }
+            .practiceCard(Color.white, radius: 18)
+
+            if let first = answers.first {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(first.correct ? "Why your first answer worked" : "Rethinking your first answer")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.btTextDark)
+                    Text(first.question.explanation)
+                        .font(.footnote)
+                        .foregroundStyle(Color.btTextDark)
+                }
+                .practiceCard(Color.bpLavender, radius: 18)
+            }
+
+            if !guided && progress.shouldRecommend {
+                PracticeInfoCard(
+                    title: "A useful next step",
+                    text: "These matches felt tough. Try guided AI practice: a hint is shown for every question, with no ranking and no pressure."
+                )
+                Button("Start guided AI practice") { startMatch(guided: true) }
                     .buttonStyle(BPPrimaryButtonStyle())
             }
-            Button("Play again") { startMatch(guided: false) }
+
+            Button("Open AI Coach") { onShowCoach() }
+                .buttonStyle(BPSecondaryButtonStyle())
+            Button("Ready for multiplayer") { dismiss() }
+                .buttonStyle(BPPrimaryButtonStyle())
+            Button("Keep practicing") { startMatch(guided: guided) }
                 .buttonStyle(BPSecondaryButtonStyle())
         }
     }
 
-    private var resultText: String {
-        if myScore > botScore { return "You win!" }
-        if myScore == botScore { return "Draw" }
-        return "\(botName) wins"
+    private var correctCount: Int {
+        answers.filter { $0.correct }.count
     }
 
-    // MARK: - Pieces
-    private func chip(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(Color.btPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.btMint)
-            .clipShape(Capsule())
-    }
-
-    private func infoCard(title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(Color.btPrimary)
-            Text(text)
-                .foregroundStyle(Color.btTextDark)
+    private var skillRows: [(title: String, detail: String)] {
+        var order: [String] = []
+        var stats: [String: (right: Int, total: Int)] = [:]
+        for answer in answers {
+            let skill = answer.question.skill ?? QuestionBank.topic
+            if stats[skill] == nil {
+                order.append(skill)
+                stats[skill] = (0, 0)
+            }
+            stats[skill]!.total += 1
+            if answer.correct { stats[skill]!.right += 1 }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color.btMint)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        return order.prefix(2).map { skill in
+            let s = stats[skill]!
+            let note = s.right == s.total ? "Strong foundation" : "Worth another look"
+            return (title: skill, detail: "\(s.right) / \(s.total) correct · \(note)")
+        }
     }
 
-    private func fill(for i: Int) -> Color {
-        guard let s = selected else { return Color.white }
-        if i == question.correctIndex { return Color.btMint }
-        if i == s { return Color.btStreakBG }
-        return Color.white
+    // MARK: - Helpers
+    private var levelChipText: String {
+        "UNRANKED · NO TIMER · LEVEL \(question.difficulty.rawValue)"
     }
 
-    private func border(for i: Int) -> Color {
-        guard let s = selected else { return Color.btTextMuted.opacity(0.25) }
-        if i == question.correctIndex { return Color.btPrimary }
-        if i == s { return Color.btStreakText }
-        return Color.btTextMuted.opacity(0.25)
+    private func letter(_ i: Int) -> String {
+        i < letters.count ? letters[i] : "?"
     }
 
     // MARK: - Logic
-    private func choose(_ i: Int) {
-        guard selected == nil else { return }
-        selected = i
-        let correct = i == question.correctIndex
-        if correct { myScore += 1 }
-        engine.record(correct: correct)
-        botGotItRight = BotPlayer.answersCorrectly(at: question.difficulty)
-        if botGotItRight { botScore += 1 }
-    }
-
-    private func advance() {
-        if round == totalRounds {
-            finished = true
-        } else {
-            usedIDs.insert(question.id)
-            round += 1
-            question = QuestionBank.next(for: engine.current, excluding: usedIDs)
-            selected = nil
-            showHint = false
-            hintText = nil
-            loadingHint = false
-        }
-    }
-
     private func startMatch(guided: Bool) {
         self.guided = guided
-        round = 1
-        myScore = 0
-        botScore = 0
+        progress.startMatch()
+        index = 0
+        usedIDs = []
+        answers = []
         selected = nil
-        showHint = false
+        hintStep = 0
         hintText = nil
         loadingHint = false
-        finished = false
-        usedIDs = []
-        // The engine is not reset: the player's level carries over between matches
+        hintsUsed = 0
         question = QuestionBank.next(for: engine.current)
+        stage = .question
     }
 
-    private func loadHint() async {
-        showHint = true
+    private func leaveSession() {
+        guided = false
+        selected = nil
+        stage = .setup
+    }
+
+    private func askHint() async {
+        guard hintStep == 0 else { return }
+        hintStep = 1
+        hintsUsed += 1
         loadingHint = true
         let q = question
         let text = await HintService.hint(for: q)
-        if q.id == question.id {          // ignore late replies for an old question
+        if q.id == question.id {            // ignore late replies for an old question
             hintText = text
             loadingHint = false
         }
     }
-}
 
-// MARK: - Button styles (private to this file)
-private struct BPPrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
-            .background(Color.btPrimary.opacity(configuration.isPressed ? 0.8 : 1))
-            .clipShape(Capsule())
+    private func checkAnswer() {
+        guard let chosen = selected else { return }
+        let correct = chosen == question.correctIndex
+        answers.append(AnswerRecord(question: question, chosen: chosen, correct: correct))
+        if !correct { progress.addMissed(question, chosen: chosen, number: index + 1) }
+        engine.record(correct: correct)
+        stage = .feedback
     }
-}
 
-private struct BPSecondaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(Color.btPrimary)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
-            .background(Color.btMint.opacity(configuration.isPressed ? 0.7 : 1))
-            .clipShape(Capsule())
+    private func nextStep() {
+        if index + 1 >= totalQuestions {
+            progress.recordMatch(correct: correctCount,
+                                 total: answers.count,
+                                 level: engine.current,
+                                 guided: guided)
+            stage = .complete
+        } else {
+            usedIDs.insert(question.id)
+            index += 1
+            question = QuestionBank.next(for: engine.current, excluding: usedIDs)
+            selected = nil
+            hintStep = 0
+            hintText = nil
+            loadingHint = false
+            stage = .question
+        }
     }
 }
 
 #Preview {
-    BotPracticeView()
+    PracticeFlowView()
 }
