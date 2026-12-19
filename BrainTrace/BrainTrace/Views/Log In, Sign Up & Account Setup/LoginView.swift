@@ -14,6 +14,8 @@ struct LoginView: View {
     @State private var password = ""    // never stored; sent only to Firebase
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var showForgotPassword = false
+    @State private var failedAttempts = 0   // drives the shake animation
 
     var body: some View {
         ZStack {
@@ -33,6 +35,7 @@ struct LoginView: View {
                             Text("Log in to play, learn, and keep your progress.")
                                 .foregroundStyle(Color.btMuted)
                         }
+                        .btAppear()
 
                         // Dark hero info card
                         VStack(alignment: .leading, spacing: 10) {
@@ -49,38 +52,43 @@ struct LoginView: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(Color.btPrimaryDark)
                         )
+                        .btAppear(delay: 0.1)
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Email").font(.subheadline).bold()
-                                .foregroundStyle(Color.btInk)
-                            TextField("ari@example.com", text: $email)
-                                .keyboardType(.emailAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .btTextFieldStyle()
-                        }
+                        VStack(alignment: .leading, spacing: 18) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Email").font(.subheadline).bold()
+                                    .foregroundStyle(Color.btInk)
+                                TextField("ari@example.com", text: $email)
+                                    .keyboardType(.emailAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .btTextFieldStyle()
+                            }
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Password").font(.subheadline).bold()
-                                .foregroundStyle(Color.btInk)
-                            BTPasswordField("Enter your password", text: $password)
-                            if let errorMessage {
-                                Text(errorMessage)
-                                    .font(.footnote)
-                                    .foregroundStyle(.red)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Password").font(.subheadline).bold()
+                                    .foregroundStyle(Color.btInk)
+                                BTPasswordField("Enter your password", text: $password)
+                                if let errorMessage {
+                                    BTErrorText(message: errorMessage)
+                                }
                             }
                         }
+                        .btShake(failedAttempts)
+                        .btAppear(delay: 0.2)
 
                         HStack {
                             Spacer()
-                            NavigationLink("Forgot password?") {
-                                ForgotPasswordView()
+                            Button("Forgot password?") {
+                                showForgotPassword = true
                             }
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.btPrimary)
                         }
+                        .btAppear(delay: 0.2)
                     }
                     .padding()
+                    .animation(.snappy, value: errorMessage)
                 }
 
                 VStack(spacing: 12) {
@@ -104,11 +112,16 @@ struct LoginView: View {
                     .buttonStyle(BTSecondaryButtonStyle())
                 }
                 .padding()
+                .btAppear(delay: 0.3)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: email) { errorMessage = nil }
         .onChange(of: password) { errorMessage = nil }
+        .navigationDestination(isPresented: $showForgotPassword) {
+            // Setting this to false pops the whole reset flow back to Log in.
+            ForgotPasswordView { showForgotPassword = false }
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Brain Trace").font(.headline)
@@ -133,6 +146,7 @@ struct LoginView: View {
                 try await auth.signIn(email: email, password: password)
             } catch {
                 errorMessage = error.localizedDescription
+                failedAttempts += 1
             }
         }
     }

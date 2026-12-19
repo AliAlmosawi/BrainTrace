@@ -74,7 +74,7 @@ struct TestingDashboardView: View {
                                     LoginView()
                                 }
                                 Divider()
-                                linkRow("key", "Forgot password", "Reset flow (4 pages)") {
+                                linkRow("key", "Forgot password", "Sends a real reset email") {
                                     ForgotPasswordView()
                                 }
                                 Divider()

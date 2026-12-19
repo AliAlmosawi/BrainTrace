@@ -112,6 +112,27 @@ final class AuthService {
         }
     }
 
+    // MARK: - Password reset
+
+    /// Asks Firebase to email a password-reset link. The link opens Firebase's
+    /// own web page, where the user picks a new password and then logs in here.
+    func sendPasswordReset(email: String) async throws {
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty else { throw AuthServiceError.missingEmail }
+        do {
+            try await Auth.auth().sendPasswordReset(withEmail: email)
+        } catch {
+            // Don't reveal whether an account exists for this email:
+            // an unknown address gets the same "check your inbox" screen.
+            let nsError = error as NSError
+            if nsError.domain == AuthErrorDomain,
+               AuthErrorCode(rawValue: nsError.code) == .userNotFound {
+                return
+            }
+            throw AuthServiceError(error)
+        }
+    }
+
     /// Called when the new user finishes (or skips) profile setup.
     func finishOnboarding() {
         needsOnboarding = false

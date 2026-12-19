@@ -163,6 +163,7 @@ struct BTPasswordField: View {
                 if wasEditing { focus = isVisible ? .shown : .hidden }
             } label: {
                 Image(systemName: isVisible ? "eye.slash" : "eye")
+                    .contentTransition(.symbolEffect(.replace))   // animated eye swap
                     .foregroundStyle(Color.btMuted)
                     .frame(width: 28, height: 20)
                     .contentShape(Rectangle().inset(by: -10))   // bigger tap area, same height
@@ -171,6 +172,62 @@ struct BTPasswordField: View {
             .accessibilityLabel(isVisible ? "Hide password" : "Show password")
         }
         .btTextFieldStyle()
+    }
+}
+
+// MARK: - Animations
+
+/// Fades a view in and slides it up slightly when the page first appears.
+/// Use increasing `delay`s on a page's sections for a gentle staggered entrance.
+struct BTAppear: ViewModifier {
+    let delay: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isShown ? 1 : 0)
+            .offset(y: isShown || reduceMotion ? 0 : 12)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.45).delay(delay)) { isShown = true }
+            }
+    }
+}
+
+/// Horizontal shake, e.g. for a failed log in. Animate `shakes` upward by 1
+/// to play one shake.
+struct BTShakeEffect: GeometryEffect {
+    var shakes: CGFloat
+    var animatableData: CGFloat {
+        get { shakes }
+        set { shakes = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        // Three quick side-to-side moves per shake, ending back at 0.
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(shakes * .pi * 3), y: 0))
+    }
+}
+
+/// Red error text that slides in under a field.
+struct BTErrorText: View {
+    let message: String
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle")
+            .font(.footnote)
+            .foregroundStyle(.red)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+extension View {
+    /// Staggered fade-and-rise entrance; see `BTAppear`.
+    func btAppear(delay: Double = 0) -> some View { modifier(BTAppear(delay: delay)) }
+
+    /// Shakes the view each time `trigger` increases.
+    func btShake(_ trigger: Int) -> some View {
+        modifier(BTShakeEffect(shakes: CGFloat(trigger)))
+            .animation(.linear(duration: 0.4), value: trigger)
     }
 }
 

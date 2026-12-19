@@ -8,8 +8,17 @@
 import SwiftUI
 
 // Figma: Supporting interactions · Forgot password (page 1 of 4)
+// Sends a real Firebase password-reset email.
 struct ForgotPasswordView: View {
+    /// Supplied by LoginView to pop back to it. When nil (e.g. opened from the
+    /// testing dashboard), "Back to log in" opens a Log in page instead.
+    var onBackToLogin: (() -> Void)? = nil
+
+    @Environment(AuthService.self) private var auth
     @State private var email = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var showSent = false
 
     var body: some View {
         ZStack {
@@ -33,13 +42,19 @@ struct ForgotPasswordView: View {
                                 .foregroundStyle(Color.btInk)
                             TextField("Enter your email", text: $email)
                                 .keyboardType(.emailAddress)
+                                .textContentType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .btTextFieldStyle()
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
                         }
 
                         BTCard {
-                            Text("Prototype only: use a demo address. No email is sent and no real account is changed.")
+                            Text("We'll email you a link. Open it to choose a new password, then come back and log in.")
                                 .font(.footnote)
                                 .foregroundStyle(Color.btMuted)
                         }
@@ -48,17 +63,26 @@ struct ForgotPasswordView: View {
                 }
 
                 VStack {
-                    NavigationLink {
-                        ResetSentView()
+                    Button {
+                        sendLink()
                     } label: {
-                        Text("Send reset link")
+                        if isLoading {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Send reset link")
+                        }
                     }
                     .buttonStyle(BTPrimaryButtonStyle())
+                    .disabled(isLoading)
                 }
                 .padding()
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: email) { errorMessage = nil }
+        .navigationDestination(isPresented: $showSent) {
+            ResetSentView(email: email, onBackToLogin: onBackToLogin)
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Brain Trace").font(.headline)
@@ -66,8 +90,23 @@ struct ForgotPasswordView: View {
             }
         }
     }
+
+    private func sendLink() {
+        errorMessage = nil
+        isLoading = true
+        Task {
+            defer { isLoading = false }
+            do {
+                try await auth.sendPasswordReset(email: email)
+                showSent = true
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
 }
 
 #Preview {
     NavigationStack { ForgotPasswordView() }
+        .environment(AuthService())
 }

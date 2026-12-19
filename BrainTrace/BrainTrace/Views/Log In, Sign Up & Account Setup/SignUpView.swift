@@ -15,6 +15,9 @@ struct SignUpView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showIdentity = false
+    @State private var failedAttempts = 0   // drives the shake animation
+
+    private var passwordLongEnough: Bool { password.count >= 8 }
 
     var body: some View {
         ZStack {
@@ -34,30 +37,37 @@ struct SignUpView: View {
                             Text("One account for friendly competition and a little progress every day.")
                                 .foregroundStyle(Color.btMuted)
                         }
+                        .btAppear()
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Email").font(.subheadline).bold()
-                                .foregroundStyle(Color.btInk)
-                            TextField("ari@example.com", text: $email)
-                                .keyboardType(.emailAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .btTextFieldStyle()
-                        }
+                        VStack(alignment: .leading, spacing: 18) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Email").font(.subheadline).bold()
+                                    .foregroundStyle(Color.btInk)
+                                TextField("ari@example.com", text: $email)
+                                    .keyboardType(.emailAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .btTextFieldStyle()
+                            }
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Create a password").font(.subheadline).bold()
-                                .foregroundStyle(Color.btInk)
-                            BTPasswordField("Create a password", text: $password)
-                            Text("Use at least 8 characters.")
-                                .font(.footnote)
-                                .foregroundStyle(Color.btMuted)
-                            if let errorMessage {
-                                Text(errorMessage)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Create a password").font(.subheadline).bold()
+                                    .foregroundStyle(Color.btInk)
+                                BTPasswordField("Create a password", text: $password)
+                                // Hint turns into a green tick once the 8-character rule is met.
+                                Label("Use at least 8 characters.",
+                                      systemImage: passwordLongEnough ? "checkmark.circle.fill" : "circle")
+                                    .contentTransition(.symbolEffect(.replace))
                                     .font(.footnote)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(passwordLongEnough ? Color.btPrimary : Color.btMuted)
+                                    .animation(.snappy, value: passwordLongEnough)
+                                if let errorMessage {
+                                    BTErrorText(message: errorMessage)
+                                }
                             }
                         }
+                        .btShake(failedAttempts)
+                        .btAppear(delay: 0.1)
 
                         BTCard {
                             VStack(alignment: .leading, spacing: 4) {
@@ -69,12 +79,15 @@ struct SignUpView: View {
                                     .foregroundStyle(Color.btMuted)
                             }
                         }
+                        .btAppear(delay: 0.2)
 
                         Text("By creating an account, you agree to the Terms and Privacy Policy.")
                             .font(.footnote)
                             .foregroundStyle(Color.btMuted)
+                            .btAppear(delay: 0.2)
                     }
                     .padding()
+                    .animation(.snappy, value: errorMessage)
                 }
 
                 VStack(spacing: 12) {
@@ -98,6 +111,7 @@ struct SignUpView: View {
                     .buttonStyle(BTSecondaryButtonStyle())
                 }
                 .padding()
+                .btAppear(delay: 0.3)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -128,6 +142,7 @@ struct SignUpView: View {
                 showIdentity = true
             } catch {
                 errorMessage = error.localizedDescription
+                failedAttempts += 1
             }
         }
     }
