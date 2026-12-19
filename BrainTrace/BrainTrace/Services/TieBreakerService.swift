@@ -14,6 +14,8 @@ import Foundation
 protocol TieBreakerServiceProtocol {
     func questions(for subject: QuizSubject) -> [TieBreakerQuestion]
     func opponentAnswer(to question: TieBreakerQuestion) -> RoundAnswer
+    /// Whether the opponent also chooses Extra Chance.
+    func opponentAcceptsExtraChance() -> Bool
 }
 
 final class TieBreakerService: TieBreakerServiceProtocol {
@@ -26,6 +28,13 @@ final class TieBreakerService: TieBreakerServiceProtocol {
         let others = Self.questionBank.filter { $0.subject != subject }
         // Questions from the match's subject first, then the rest as backup.
         return matching.shuffled() + others.shuffled()
+    }
+
+    /// Chance the simulated opponent agrees to play the tie-breaker.
+    private let opponentAgreeRate = 0.8
+
+    func opponentAcceptsExtraChance() -> Bool {
+        Double.random(in: 0...1) < opponentAgreeRate
     }
 
     func opponentAnswer(to question: TieBreakerQuestion) -> RoundAnswer {
@@ -46,8 +55,8 @@ final class TieBreakerService: TieBreakerServiceProtocol {
                            options: ["No sensors are offline.", "Every device is a sensor.", "Some sensors are offline.", "All online things are sensors."],
                            correctIndex: 0),
         TieBreakerQuestion(subject: .logic,
-                           text: "If all Blips are Zaps and some Zaps are Mips, which must be true?",
-                           options: ["All Mips are Blips", "Some Blips may be Mips", "No Blips are Mips", "All Zaps are Blips"],
+                           text: "All Blips are Zaps, and all Zaps are Mips. Which must be true?",
+                           options: ["All Mips are Blips", "All Blips are Mips", "No Blips are Mips", "All Zaps are Blips"],
                            correctIndex: 1),
         TieBreakerQuestion(subject: .logic,
                            text: "What comes next: 2, 6, 12, 20, 30, …?",

@@ -53,10 +53,12 @@ struct TieBreakerView: View {
                 }
             }
         }
-        // Leaving mid tie-breaker needs confirmation (rubric: leaving a match asked for none).
-        .confirmationDialog("Leave the tie-breaker?", isPresented: $isConfirmingExit, titleVisibility: .visible) {
-            Button("Leave and lose the bonus", role: .destructive) { viewModel.forfeit() }
-            Button("Keep playing", role: .cancel) { }
+        // Leaving mid tie-breaker asks "are you sure" with a visible Cancel (Sprint 2 review).
+        // An alert always shows Cancel; a confirmation dialog from a toolbar button can appear
+        // as a small popover without it.
+        .alert("Are you sure you want to quit?", isPresented: $isConfirmingExit) {
+            Button("Cancel", role: .cancel) { }
+            Button("Quit", role: .destructive) { viewModel.forfeit() }
         } message: {
             Text("Leaving now counts as a loss, and \(viewModel.match.opponentName) takes first place.")
         }
@@ -109,7 +111,9 @@ struct TieBreakerView: View {
             .background(AchievementTheme.card, in: RoundedRectangle(cornerRadius: 20))
 
             if viewModel.phase == .keptTie {
-                Text("You kept the tie, so you and \(match.opponentName) share first place. No bonus points were played for.")
+                Text(viewModel.opponentDeclined
+                     ? "\(match.opponentName) chose to keep the tie. Extra Chance only starts if both players agree, so you share first place."
+                     : "You kept the tie, so you and \(match.opponentName) share first place. No bonus points were played for.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 tbPrimaryButton("Done") { dismiss() }
@@ -142,14 +146,17 @@ struct TieBreakerView: View {
                 case .player:
                     Text("1st · \(viewModel.playerFinalPoints.formatted()) points")
                         .font(.title.weight(.semibold))
+                        .foregroundStyle(.primary)
                     Text(standings(second: "\(match.opponentName) · \(viewModel.opponentFinalPoints)"))
                 case .opponent:
                     Text("2nd · \(viewModel.playerFinalPoints.formatted()) points")
                         .font(.title.weight(.semibold))
+                        .foregroundStyle(.primary)
                     Text(standings(first: "\(match.opponentName) · \(viewModel.opponentFinalPoints.formatted())"))
                 case nil:
                     Text("Shared 1st · \(match.points.formatted()) points")
                         .font(.title.weight(.semibold))
+                        .foregroundStyle(.primary)
                 }
             }
             .font(.subheadline)
@@ -222,7 +229,7 @@ struct ExtraChanceSheet: View {
 
                 tbPrimaryButton("Extra Chance · I'm ready") { viewModel.acceptExtraChance() }
 
-                Text("\(match.opponentName) is ready" + (match.thirdPlace.map { " · \($0) finished third" } ?? ""))
+                Text("Starts only if both of you choose Extra Chance" + (match.thirdPlace.map { " · \($0) finished third" } ?? ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -257,6 +264,12 @@ struct BadgeUnlockedSheet: View {
                             .font(.title2.weight(.bold))
                         Text(badge.detail)
                             .font(.subheadline.weight(.medium))
+                        // Figma 14 · 03: the "Evidence" box.
+                        Text("Evidence: \(viewModel.evidence(for: badge))")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(AchievementTheme.teal.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         tbPrimaryButton("Add to badge showcase") { viewModel.addToShowcase(badge) }
                     }
                 }

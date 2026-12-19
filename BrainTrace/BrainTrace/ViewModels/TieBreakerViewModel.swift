@@ -35,6 +35,8 @@ final class TieBreakerViewModel: ObservableObject {
     @Published private(set) var outcome: TieBreakerOutcome?
     @Published private(set) var newlyUnlocked: [Achievement] = []
     @Published private(set) var showcaseMessage: String?
+    /// True when the opponent chose to keep the tie (Sprint 3).
+    @Published private(set) var opponentDeclined = false
 
     let match: TiedMatch
 
@@ -75,7 +77,15 @@ final class TieBreakerViewModel: ObservableObject {
 
     // MARK: - 01 · Offer
 
+    /// Extra Chance only starts if both players agree. If the opponent declines,
+    /// the tie stands for both: nobody can be forced into a tie-breaker.
     func acceptExtraChance() {
+        guard service.opponentAcceptsExtraChance() else {
+            opponentDeclined = true
+            recordMatch(won: false, tieBreakerWon: nil)
+            phase = .keptTie
+            return
+        }
         questions = service.questions(for: match.subject)
         startNextRound()
     }
@@ -202,6 +212,18 @@ final class TieBreakerViewModel: ObservableObject {
 
         newlyUnlocked = ProgressCalculator.achievements(from: store.records)
             .filter { $0.isUnlocked && !before.contains($0.id) }
+    }
+
+    /// The "Evidence" line on the badge sheet (Figma 14 · 03): why this result unlocked the badge.
+    func evidence(for badge: Achievement) -> String {
+        if badge.id == "clutch-finisher", let outcome {
+            return "Won the tie-breaker against \(match.opponentName) in round \(rounds.count). \(outcome.decidedBy) Earned today."
+        }
+        let earlier = max(badge.target - 1, 0)
+        if badge.target > 1 {
+            return "\(earlier) earlier toward \(badge.detail.lowercased()), plus this match. Earned today."
+        }
+        return "\(badge.detail): reached with this match. Earned today."
     }
 
     func addToShowcase(_ achievement: Achievement) {
