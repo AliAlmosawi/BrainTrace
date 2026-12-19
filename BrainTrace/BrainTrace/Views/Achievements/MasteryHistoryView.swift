@@ -31,6 +31,12 @@ struct MasteryHistoryView: View {
         .background(AchievementTheme.background.ignoresSafeArea())
         .navigationTitle("Brain Trace")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Figma 15 · 02: "Share" in the top bar.
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink("Share", item: viewModel.shareSummary)
+            }
+        }
     }
 
     // MARK: - Parts
@@ -89,14 +95,19 @@ struct MasteryHistoryView: View {
 
             VStack(spacing: 0) {
                 ForEach(viewModel.recentTrace) { entry in
-                    NavigationLink {
-                        if let record = viewModel.record(for: entry) {
-                            MatchDetailView(record: record, entry: entry)
-                        }
-                    } label: {
+                    if entry.isBadge {
+                        // A badge unlock (Figma 15 · 02): shown in the trace, nothing to open.
                         TraceRow(entry: entry)
+                    } else {
+                        NavigationLink {
+                            if let record = viewModel.record(for: entry) {
+                                MatchDetailView(record: record, entry: entry)
+                            }
+                        } label: {
+                            TraceRow(entry: entry)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                     if entry.id != viewModel.recentTrace.last?.id {
                         Divider().padding(.leading, 56)
                     }
@@ -112,6 +123,7 @@ struct TraceRow: View {
     let entry: TraceEntry
 
     private var iconName: String {
+        if let badge = entry.badgeIcon { return badge }
         if entry.masteryChange > 0 { return "arrow.up.right" }
         if entry.masteryChange < 0 { return "arrow.down.right" }
         return "minus"
@@ -133,10 +145,12 @@ struct TraceRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 8)
+            if !entry.isBadge {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+            }
         }
         .padding(14)
         .contentShape(Rectangle())

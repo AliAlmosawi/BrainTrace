@@ -42,6 +42,18 @@ struct TraceEntry: Identifiable {
     let masteryBefore: Int
     let masteryAfter: Int
     let masteryChange: Int
+    /// Sprint 3 (Figma 15 · 02): a badge unlock shown in the trace, e.g. "Today · Logic Vanguard".
+    /// nil for a match.
+    var badgeIcon: String? = nil
+
+    var isBadge: Bool { badgeIcon != nil }
+}
+
+/// When a badge was unlocked, and by which match.
+struct BadgeUnlock {
+    let achievement: Achievement
+    let date: Date
+    let recordID: UUID
 }
 
 enum ProgressCalculator {
@@ -169,7 +181,7 @@ enum ProgressCalculator {
 
     /// Newest matches in the period, each with the subject mastery it led to
     /// and how much that match changed it.
-    static func trace(allRecords: [MatchRecord], since start: Date?, limit: Int = 5) -> [TraceEntry] {
+    static func trace(allRecords: [MatchRecord], since start: Date?, limit: Int = 6) -> [TraceEntry] {
         // Walk through history oldest → newest, keeping each subject's records so far.
         var historySoFar: [QuizSubject: [MatchRecord]] = [:]
         var entries: [TraceEntry] = []
@@ -197,7 +209,41 @@ enum ProgressCalculator {
                 masteryChange: change
             ))
         }
-        return Array(entries.reversed().prefix(limit))
+        // Sprint 3 (Figma 15 · 02): badge unlocks appear in the trace next to the match that earned them.
+        for unlock in badgeUnlocks(in: allRecords) {
+            if let start, unlock.date < start { continue }
+            entries.append(TraceEntry(
+                id: UUID(),
+                date: unlock.date,
+                subject: .logic,
+                title: "\(dayLabel(for: unlock.date)) · \(unlock.achievement.title)",
+                detail: "\(unlock.achievement.detail) · Badge unlocked",
+                masteryBefore: 0, masteryAfter: 0, masteryChange: 0,
+                badgeIcon: unlock.achievement.iconName
+            ))
+        }
+
+        // Newest first; on the same moment the badge comes before the match that earned it.
+        let sorted = entries.sorted { a, b in
+            a.date != b.date ? a.date > b.date : (a.isBadge && !b.isBadge)
+        }
+        return Array(sorted.prefix(limit))
+    }
+
+    /// Replays the history oldest → newest and notes the match at which each badge unlocked.
+    static func badgeUnlocks(in records: [MatchRecord]) -> [BadgeUnlock] {
+        var unlocks: [BadgeUnlock] = []
+        var unlockedIDs = Set<String>()
+        var soFar: [MatchRecord] = []
+
+        for record in records.sorted(by: { $0.date < $1.date }) {
+            soFar.append(record)
+            for achievement in achievements(from: soFar) where achievement.isUnlocked && !unlockedIDs.contains(achievement.id) {
+                unlockedIDs.insert(achievement.id)
+                unlocks.append(BadgeUnlock(achievement: achievement, date: record.date, recordID: record.id))
+            }
+        }
+        return unlocks
     }
 
     static func dayLabel(for date: Date) -> String {

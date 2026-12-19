@@ -114,6 +114,18 @@ final class AchievementsViewModel: ObservableObject {
         return "\(gain.subject.rawValue) +\(gain.gain) \(suffix)"
     }
 
+    /// Text for the Share button (Figma 15 · 02), e.g.
+    /// "My Brain Trace progress (30 days): Level 15 Scholar · Logic 81 · Science 66 · …"
+    var shareSummary: String {
+        let scores = QuizSubject.allCases
+            .map { "\($0.rawValue) \(masteryScores[$0] ?? 0)" }
+            .joined(separator: " · ")
+        var text = "My Brain Trace progress (\(selectedPeriod.rawValue)): Level \(level) \(levelTitle) · \(streak)-day streak\n"
+        text += "Mastery: \(scores)"
+        if let gain = biggestGainText { text += "\n\(gain)" }
+        return text
+    }
+
     var periodRangeText: String {
         guard let start = selectedPeriod.startDate(from: Date()) else {
             return "All matches · Accuracy, difficulty & consistency"
