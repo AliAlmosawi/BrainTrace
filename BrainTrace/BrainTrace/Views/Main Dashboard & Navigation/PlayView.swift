@@ -7,8 +7,8 @@
 //  Feature 2 (Main Dashboard & Navigation) owns the final design of this screen.
 //
 //  Built so far:      Bot practice + AI Practice Match (Feature 8), Create room (Feature 3)
-//  Not built yet:     Quick play, Join room (Feature 3), Create a quiz (Feature 12),
-//                     AI-curated subjects (Feature 6)
+//                     Create a quiz (Feature 12)
+//  Not built yet:     Quick play, Join room (Feature 3), AI-curated subjects (Feature 6)
 //
 
 import SwiftUI
@@ -16,6 +16,7 @@ import SwiftUI
 struct PlayView: View {
     @State private var practiceEntry: PracticeFlowView.Entry?
     @State private var showCreateRoom = false
+    @State private var showQuizCreator = false
     @State private var roomCode = ""
 
     var body: some View {
@@ -57,9 +58,11 @@ struct PlayView: View {
                         }
                         .buttonStyle(.plain)
                         Divider()
-                        BTListRow(icon: "square.and.pencil", title: "Create a quiz",
-                                  subtitle: "Write your own questions",
-                                  lockReason: "Coming soon · Quiz Creator (Feature 12)")
+                        Button { showQuizCreator = true } label: {
+                            BTListRow(icon: "square.and.pencil", title: "Create a quiz",
+                                      subtitle: "Write your own questions")
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -107,6 +110,7 @@ struct PlayView: View {
             }
         }
         .navigationDestination(isPresented: $showCreateRoom) { CreateRoomView(showsCancel: false) }
+        .navigationDestination(isPresented: $showQuizCreator) { QuizCreatorFlow() }   // Feature 12 · Ali Hubail
         .fullScreenCover(item: $practiceEntry) { entry in
             PracticeFlowView(entry: entry)
         }
