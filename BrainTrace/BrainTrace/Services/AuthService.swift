@@ -112,6 +112,48 @@ final class AuthService {
         }
     }
 
+    // MARK: - Password reset
+
+    /// Asks Firebase to email a password-reset link. The link opens Firebase's
+    /// own web page, where the user picks a new password and then logs in here.
+    func sendPasswordReset(email: String) async throws {
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty else { throw AuthServiceError.missingEmail }
+        do {
+            try await Auth.auth().sendPasswordReset(withEmail: email)
+        } catch {
+            // Don't reveal whether an account exists for this email:
+            // an unknown address gets the same "check your inbox" screen.
+            let nsError = error as NSError
+            if nsError.domain == AuthErrorDomain,
+               AuthErrorCode(rawValue: nsError.code) == .userNotFound {
+                return
+            }
+            throw AuthServiceError(error)
+        }
+    }
+
+    // MARK: - Change password (signed in)
+
+    /// Changes the password of the signed-in account. Firebase needs a recent
+    /// login for this, so the current password is checked first.
+    func changePassword(current: String, new newPassword: String) async throws {
+        guard let firebaseUser = Auth.auth().currentUser, let email = firebaseUser.email else {
+            throw AuthServiceError.other("Log in again to change your password.")
+        }
+        guard !current.isEmpty else { throw AuthServiceError.missingPassword }
+        guard newPassword.count >= 8 else { throw AuthServiceError.weakPassword }
+        do {
+            let credential = EmailAuthProvider.credential(withEmail: email, password: current)
+            try await firebaseUser.reauthenticate(with: credential)
+            try await firebaseUser.updatePassword(to: newPassword)
+        } catch {
+            let mapped = AuthServiceError(error)
+            throw mapped == .incorrectCredentials
+                ? AuthServiceError.other("Your current password is wrong.") : mapped
+        }
+    }
+
     /// Called when the new user finishes (or skips) profile setup.
     func finishOnboarding() {
         needsOnboarding = false

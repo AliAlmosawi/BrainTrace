@@ -10,15 +10,40 @@ import SwiftUI
 // Figma: 04 · Create quiz room · 01 / Configure room
 struct CreateRoomView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AuthService.self) private var auth
+    @Environment(PlayerStore.self) private var player
 
     /// `true` only when presented modally; as a tab root or pushed screen Back is enough.
     var showsCancel = false
 
+    @State private var subject: QuizSubject = .logic
+    @State private var questionCount = 5
     @State private var capacity = 4
     @State private var ceilingLevel: Double = 4
     @State private var inviteOnly = true
 
+    // Creating the room in Firestore, then opening its lobby
+    @State private var isCreating = false
+    @State private var errorMessage: String?
+    @State private var openRoom: RoomEntry?
+
     private let capacities = [2, 3, 4, 8, 16]
+
+    /// "9 questions available" for the chosen subject (built-in + approved).
+    private var subjectSubtitle: String {
+        let count = RoomService.maxQuestions(for: subject)
+        return "\(count) question\(count == 1 ? "" : "s") available"
+    }
+
+    /// "About 3 minutes" (30 seconds per question).
+    private var lengthSubtitle: String {
+        let minutes = max(1, (questionCount * 30 + 30) / 60)
+        return "About \(minutes) minute\(minutes == 1 ? "" : "s")"
+    }
+
+    /// Match lengths this subject's questions can fill (built-in + approved).
+    private var lengths: [Int] { [3, 5, 7, 9].filter { $0 <= RoomService.maxQuestions(for: subject) } }
+    @State private var questionPool = QuestionPool.shared
 
     var body: some View {
         ZStack {
@@ -40,15 +65,32 @@ struct CreateRoomView: View {
                         // Subject + Match length (two rows in one card)
                         BTCard {
                             VStack(spacing: 14) {
-                                row(icon: "square.on.square",
-                                    title: "Subject",
-                                    subtitle: "AI-generated reasoning questions",
-                                    trailing: "Logic")
+                                Menu {
+                                    ForEach(QuizSubject.allCases) { option in
+                                        Button(RoomService.hasQuestions(for: option)
+                                               ? option.rawValue
+                                               : "\(option.rawValue) · needs AI questions") {
+                                            subject = option
+                                        }
+                                        .disabled(!RoomService.hasQuestions(for: option))
+                                    }
+                                } label: {
+                                    row(icon: "puzzlepiece",
+                                        title: "Subject",
+                                        subtitle: subjectSubtitle,
+                                        trailing: subject.rawValue)
+                                }
                                 Divider().background(Color.btPrimary.opacity(0.1))
-                                row(icon: "checklist",
-                                    title: "Match length",
-                                    subtitle: "About 5 minutes",
-                                    trailing: "10 questions")
+                                Menu {
+                                    ForEach(lengths, id: \.self) { count in
+                                        Button("\(count) questions") { questionCount = count }
+                                    }
+                                } label: {
+                                    row(icon: "checklist",
+                                        title: "Match length",
+                                        subtitle: lengthSubtitle,
+                                        trailing: "\(questionCount) questions")
+                                }
                             }
                         }
 
@@ -87,7 +129,7 @@ struct CreateRoomView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Color.btMuted)
-                                Text("Levels 2–4")
+                                Text("Questions stay at or below Level \(Int(ceilingLevel)) where possible.")
                                     .font(.caption)
                                     .foregroundStyle(Color.btMuted)
                             }
@@ -110,24 +152,37 @@ struct CreateRoomView: View {
                         Text("30 seconds per question · Hints cost no points")
                             .font(.footnote)
                             .foregroundStyle(Color.btMuted)
+
                     }
                     .padding()
                 }
 
                 VStack(spacing: 12) {
+                    // Shown above the buttons so it's always visible, not hidden below the scroll area.
+                    if let errorMessage {
+                        BTErrorText(message: errorMessage)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Button {
-                        // TODO: Generate with AI (AI Question Generator is Feature 6)
+                        createRoom()
+                    } label: {
+                        if isCreating {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Create room")
+                        }
+                    }
+                    .buttonStyle(BTPrimaryButtonStyle())
+                    .disabled(isCreating)
+
+                    // AI-generated room questions arrive with the AI Question Generator (Feature 6 · Huzaifa).
+                    Button {
                     } label: {
                         Text("Generate with AI")
                     }
-                    .buttonStyle(BTPrimaryButtonStyle())
-
-                    Button {
-                        // TODO: go to RoomLobbyView (next page)
-                    } label: {
-                        Text("Create room")
-                    }
                     .buttonStyle(BTSecondaryButtonStyle())
+                    .disabled(true)
+                    .opacity(0.5)
                 }
                 .padding()
             }
@@ -143,6 +198,43 @@ struct CreateRoomView: View {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(Color.btPrimary)
                 }
+            }
+        }
+        .fullScreenCover(item: $openRoom, onDismiss: { dismiss() }) { entry in
+            if let uid = auth.user?.uid {
+                RoomFlowView(code: entry.code, userID: uid)
+            }
+        }
+        .task { questionPool.startListening() }     // approved questions unlock subjects live
+        // Keep the match length valid when the subject has fewer questions.
+        .onChange(of: lengths) {
+            if !lengths.contains(questionCount), let longest = lengths.last { questionCount = longest }
+        }
+    }
+
+    /// Saves the room in Firestore with a new invite code, then opens its lobby.
+    private func createRoom() {
+        guard let uid = auth.user?.uid else {
+            errorMessage = RoomError.notSignedIn.localizedDescription
+            return
+        }
+        errorMessage = nil
+        isCreating = true
+        var settings = RoomSettings()
+        settings.subject = subject
+        settings.questionCount = questionCount
+        settings.capacity = capacity
+        settings.ceiling = Int(ceilingLevel)
+        settings.inviteOnly = inviteOnly
+        Task {
+            defer { isCreating = false }
+            do {
+                let code = try await RoomService.create(settings, hostID: uid,
+                                                        name: player.displayName,
+                                                        avatar: player.settings.avatar)
+                openRoom = RoomEntry(code: code)
+            } catch {
+                errorMessage = RoomError(error).localizedDescription
             }
         }
     }
@@ -190,4 +282,5 @@ struct CreateRoomView: View {
 
 #Preview {
     NavigationStack { CreateRoomView() }
+        .previewEnvironment()
 }

@@ -13,6 +13,8 @@ import SwiftUI
 struct RootView: View {
     @Environment(AuthService.self) private var auth
     @Environment(AppState.self) private var appState
+    @Environment(PlayerStore.self) private var player
+    @Environment(TournamentStore.self) private var tournaments
 
     var body: some View {
         Group {
@@ -26,6 +28,14 @@ struct RootView: View {
             }
         }
         .task { auth.start() }
+        // Integration: load the signed-in account's own data (and nobody else's).
+        .onChange(of: auth.user, initial: true) {
+            player.switchUser(id: auth.user?.uid, email: auth.user?.email)
+            tournaments.setCurrentUser(id: auth.user?.uid, name: player.displayName)
+        }
+        .onChange(of: player.displayName) {
+            tournaments.setCurrentUser(id: auth.user?.uid, name: player.displayName)
+        }
         .animation(.easeInOut(duration: 0.25), value: appState.mode)
     }
 }
@@ -33,12 +43,18 @@ struct RootView: View {
 /// The real user experience.
 private struct NormalRunView: View {
     @Environment(AuthService.self) private var auth
+    @Environment(PlayerStore.self) private var player
 
     var body: some View {
         if auth.isCheckingSession {
             BrainTraceBackground()
         } else if auth.isSignedIn && !auth.needsOnboarding {
             MainTabView()
+                // Feature 1: players who skipped the handle get a unique one reserved.
+                .task(id: auth.user?.uid) {
+                    QuestionPool.shared.startListening()   // Feature 14: approved questions for rooms
+                    await HandleService.ensureHandle(for: player)
+                }
         } else {
             // Welcome → Sign up / Log in (→ profile setup after sign-up).
             NavigationStack { WelcomeView() }
@@ -50,6 +66,7 @@ private struct NormalRunView: View {
     RootView()
         .environment(AuthService())
         .environment(AppState())
-        .environment(TournamentStore(seed: Tournament.demoSamples()))
+        .environment(TournamentStore())
+        .environment(PlayerStore.shared)
         .environment(DemoSession())
 }

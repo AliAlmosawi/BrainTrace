@@ -9,6 +9,8 @@ import SwiftUI
 
 // Figma: Supporting interactions · Password updated (page 4 of 4)
 struct PasswordUpdatedView: View {
+    /// Returns to Settings.
+    var onDone: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -32,7 +34,7 @@ struct PasswordUpdatedView: View {
                             Text("Password updated")
                                 .font(.largeTitle).bold()
                                 .foregroundStyle(Color.btInk)
-                            Text("Password-reset flow complete. This confirmation is simulated; no real password has been changed.")
+                            Text("Your password has been changed. Use the new one next time you log in.")
                                 .foregroundStyle(Color.btMuted)
                         }
                     }
@@ -40,12 +42,8 @@ struct PasswordUpdatedView: View {
                 }
 
                 VStack {
-                    NavigationLink {
-                        LoginView()
-                    } label: {
-                        Text("Back to Log in")
-                    }
-                    .buttonStyle(BTPrimaryButtonStyle())
+                    Button("Back to settings", action: onDone)
+                        .buttonStyle(BTPrimaryButtonStyle())
                 }
                 .padding()
             }
