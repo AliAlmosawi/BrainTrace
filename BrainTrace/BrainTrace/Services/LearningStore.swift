@@ -8,7 +8,7 @@
 //    • A skill score (0–100) for each subject. AdaptiveDifficultyEngine moves it after
 //      every practice answer and turns it into a level (Easy / Medium / Hard / Expert).
 //    • A memory of practice questions (spaced repetition): a missed question comes
-//      back two rounds later; one answered right steps aside so new ones come first.
+//      back in the next round; one answered right does not come back.
 //
 //  Saved on this phone per account, like FriendStore, and copied to the cloud by
 //  Cloud Progress Sync (A4) so it follows the account to other phones.
@@ -46,7 +46,7 @@ final class LearningStore {
     static let shared = LearningStore()
 
     /// How many rounds later a missed question comes back.
-    static let reviewGap = 2
+    static let reviewGap = 1
 
     private(set) var profile = LearningProfile()
     /// A4: when the profile last changed (the newest copy wins between phones).

@@ -184,8 +184,11 @@ struct AccountSettingsView: View {
             }
         }
         .sheet(isPresented: $showEditProfile) { EditProfileSheet(viewModel: profile) }
-        .fullScreenCover(item: $practiceEntry) { entry in
+        .navigationDestination(item: $practiceEntry) { entry in
+            // Pushed (not a full-screen cover) so the tab bar stays visible.
             PracticeFlowView(entry: entry)
+                .navigationBarBackButtonHidden(true)
+                .toolbar(.hidden, for: .navigationBar)
         }
         // Figma 18 · "Sign out confirmation"
         .alert("Log out?", isPresented: $showSignOut) {

@@ -35,7 +35,7 @@ struct QuizSubmitSheet: View {
                     title: "Send for review?",
                     lines: [
                         "\(quiz.displayTitle) · \(quiz.questionCountText)",
-                        "\(quiz.subject) · Level \(quiz.level) · \(quiz.secondsPerQuestion) seconds each"
+                        "\(quiz.subject) · \(quiz.levelName) · \(quiz.secondsPerQuestion) seconds each"
                     ]
                 )
 
@@ -72,7 +72,7 @@ struct QuizShareSheet: View {
         var parts = [quiz.status.label]
         parts.append(quiz.questionCountText)
         parts.append(quiz.subject)
-        parts.append("Level \(quiz.level)")
+        parts.append(quiz.levelName)
         return parts.joined(separator: " · ")
     }
 

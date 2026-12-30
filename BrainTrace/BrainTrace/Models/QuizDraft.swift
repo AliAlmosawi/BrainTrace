@@ -32,17 +32,33 @@ struct QuizQuestionDraft: Identifiable, Hashable, Codable {
     var title = ""                              // short label, e.g. "Number patterns"
     var text = ""
     var options = ["", "", "", ""]              // A, B, C, D
-    var correctIndex = 0
+    var correctIndex = -1                       // -1 = the author has not chosen yet
     var explanation = ""
 
-    /// A question can be saved when the question, all four answers and the explanation are filled in.
+    /// A question can be saved when the question, all four answers and the explanation are filled in,
+    /// and the author has picked which answer is correct.
     var isComplete: Bool {
         !text.qcTrimmed.isEmpty
+        && options.indices.contains(correctIndex)
         && options.allSatisfy { !$0.qcTrimmed.isEmpty }
         && !explanation.qcTrimmed.isEmpty
     }
 
-    var correctAnswer: String { options[correctIndex] }
+    var hasQuestionText: Bool { !text.qcTrimmed.isEmpty }
+    var hasExplanation: Bool { !explanation.qcTrimmed.isEmpty }
+
+    /// What is still missing before the question can be saved (nil when it is complete).
+    var missingSummary: String? {
+        var missing: [String] = []
+        if text.qcTrimmed.isEmpty { missing.append("the question") }
+        if options.contains(where: { $0.qcTrimmed.isEmpty }) { missing.append("all four answers") }
+        if !options.indices.contains(correctIndex) { missing.append("the correct answer") }
+        if explanation.qcTrimmed.isEmpty { missing.append("the explanation") }
+        guard !missing.isEmpty else { return nil }
+        return "Still needed: " + missing.joined(separator: ", ") + "."
+    }
+
+    var correctAnswer: String { options.indices.contains(correctIndex) ? options[correctIndex] : "" }
 }
 
 struct QuizDraft: Identifiable, Hashable, Codable {
@@ -64,10 +80,13 @@ struct QuizDraft: Identifiable, Hashable, Codable {
         questions.count == 1 ? "1 question" : "\(questions.count) questions"
     }
 
-    /// "Logic · Level 2 · 3 questions"
+    /// The difficulty as a word: Easy, Medium, Hard or Expert.
+    var levelName: String { Difficulty(rawValue: level)?.title ?? "Medium" }
+
+    /// "Logic · Medium · 3 questions"
     var summaryLine: String {
         let subjectPart = subject.qcTrimmed.isEmpty ? "" : "\(subject.qcTrimmed) · "
-        return "\(subjectPart)Level \(level) · \(questionCountText)"
+        return "\(subjectPart)\(levelName) · \(questionCountText)"
     }
 
     /// The subject as one of the game's subjects (older quizzes stored free text).

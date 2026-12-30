@@ -61,7 +61,7 @@ enum CoachPlanner {
         let topSkill = counts
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .first?.key
-        let tip = topSkill.flatMap { tips[$0] } ?? fallback
+        let tip = topSkill.flatMap { tips[$0] } ?? generatedTip(for: topSkill, in: missed)
 
         let revisit: String
         let review: String?
@@ -85,7 +85,21 @@ enum CoachPlanner {
                          reviewTitle: review,
                          guidedCount: 5)   // a practice round is 5 questions (Feature 7)
     }
+    /// Skills without a ready-made tip (Science, History, Tech, some Logic) get a plan
+    /// built from the question the player actually missed.
+    private static func generatedTip(for skill: String?, in missed: [MissedQuestion]) -> Tip {
+        let item = missed.first { $0.question.skill == skill } ?? missed.first
+        guard let question = item?.question else { return fallback }
 
+        let correct = question.options.indices.contains(question.correctIndex)
+            ? question.options[question.correctIndex] : ""
+        let explanation = question.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !explanation.isEmpty else { return fallback }
+
+        let focus = skill.map { "Revisit \($0.lowercased())." } ?? "Review what you missed."
+        let title = correct.isEmpty ? "Here is the key idea." : "Why “\(correct)” is right."
+        return Tip(focus: focus, ruleTitle: title, ruleText: explanation)
+    }
     private static func list(_ numbers: [Int], last: String) -> String {
         let parts = numbers.map(String.init)
         guard parts.count > 1 else { return parts.first ?? "" }

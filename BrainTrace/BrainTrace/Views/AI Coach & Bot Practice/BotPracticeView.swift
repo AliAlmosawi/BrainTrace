@@ -17,8 +17,6 @@ struct BotPracticeView: View {
 
     /// Feature 7: 5 questions give the skill score room to move within a round.
     private let totalQuestions = 5
-    /// At most this many missed questions come back in one round, so new ones still appear.
-    private let maxReviewsPerRound = 2
     private let letters = ["A", "B", "C", "D"]
     private let learning = LearningStore.shared
 
@@ -149,13 +147,13 @@ struct BotPracticeView: View {
             VStack(spacing: 14) {
                 infoRow("Topic", topicName)
                 infoRow("Practice length", "\(totalQuestions) questions")
-                infoRow("Your limits", "Levels \(engine.floor.rawValue)–\(engine.ceiling.rawValue)")
+                infoRow("Your limits", "\(engine.floor.title) – \(engine.ceiling.title)")
                 infoRow("Opponent", "Practice bot")
                 SkillMeter(engine: engine)      // Feature 7: where this subject starts
             }
             .practiceCard(Color.btSurface)
 
-            Text("The bot is clearly labeled and practice never changes your season points. Your ceiling remains Level \(engine.ceiling.rawValue).")
+            Text("The bot is clearly labeled. Questions adapt to your recent answers. Practice is unranked, so it never changes your ranking, but it counts towards your streak and progress. Your ceiling remains \(engine.ceiling.title).")
                 .font(.footnote)
                 .foregroundStyle(Color.btTextMuted)
 
@@ -194,50 +192,34 @@ struct BotPracticeView: View {
             }
 
             if guided {
-                Text("Take your time")
-                    .btFont(size: 30, weight: .semibold)
-                    .foregroundStyle(Color.btTextDark)
-                    .padding(.top, 12)
                 Text("Guided practice · Question \(index + 1) of \(totalQuestions)")
                     .font(.subheadline)
                     .foregroundStyle(Color.btTextMuted)
-                PracticeTagChip(text: levelChipText)
+                    .padding(.top, 12)
                 PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
-                SkillMeter(engine: engine, compact: true)
                 if isReview { reviewTag }
                 Text(question.text)
                     .btFont(size: 20, weight: .medium)
                     .foregroundStyle(Color.btTextDark)
                     .padding(.vertical, 4)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 10) {
                     PracticeTag(text: "BOT PRACTICE · \(index + 1) OF \(totalQuestions)")
-                    Text("Think it through.")
-                        .btFont(size: 32, weight: .semibold)
-                        .foregroundStyle(Color.btTextDark)
-                    Text("\(subject.rawValue) · Level \(question.difficulty.rawValue) · Unranked")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.btTextMuted)
+                    PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
+                    HStack(spacing: 8) {
+                        PracticeTagChip(text: subject.rawValue.uppercased())
+                        PracticeTagChip(text: question.difficulty.title.uppercased())
+                        Spacer(minLength: 8)
+                        Text("You \(correctCount) · Bot \(botCorrect)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.btPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.btSurface, in: Capsule())
+                            .accessibilityLabel("You \(correctCount) correct, bot \(botCorrect) correct")
+                    }
                 }
                 .padding(.top, 12)
-
-                VStack(spacing: 10) {
-                    HStack {
-                        Text("You").foregroundStyle(Color.btTextDark)
-                        Spacer()
-                        Text("\(correctCount) correct").foregroundStyle(Color.btPrimary)
-                    }
-                    HStack {
-                        Text("Practice bot").foregroundStyle(Color.btTextDark)
-                        Spacer()
-                        Text("\(botCorrect) correct").foregroundStyle(Color.btPrimary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .font(.footnote)
-                .practiceCard(Color.btMint.opacity(0.7))
-
-                SkillMeter(engine: engine, compact: true)
                 if isReview { reviewTag }
 
                 Text(question.text)
@@ -302,9 +284,6 @@ struct BotPracticeView: View {
                 Text("Guided hint · \(max(hintStep, 1)) of 2")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.btTextDark)
-                Text("Start with the rule. Then apply it to the named example.")
-                    .font(.caption)
-                    .foregroundStyle(Color.btTextMuted)
                 Text(loadingHint ? "Thinking…" : currentHint)
                     .font(.caption.italic())
                     .foregroundStyle(Color.btTextDark)
@@ -336,14 +315,13 @@ struct BotPracticeView: View {
                            trailingTitle: "Exit",
                            trailingAction: { requestLeave(toSetup: true) })
 
-            Text(correct ? (subject == .logic ? "You followed the rule" : "Spot on") : "A useful next step")
+            Text(correct ? "Correct" : "Not quite")
                 .btFont(size: 30, weight: .semibold)
                 .foregroundStyle(Color.btTextDark)
                 .padding(.top, 12)
             Text("\(guided ? "Guided practice" : "Practice") · Question \(index + 1) of \(totalQuestions)")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextMuted)
-            PracticeTagChip(text: levelChipText)
             PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
 
             Text(question.text)
@@ -355,42 +333,16 @@ struct BotPracticeView: View {
                                text: question.options[chosen],
                                look: correct ? .correct : .wrong)
 
-            if correct {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.title3)
-                        .foregroundStyle(Color.btPrimary)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("That’s sound reasoning")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.btTextDark)
-                        Text(question.explanation)
-                            .font(.footnote)
-                            .foregroundStyle(Color.btTextMuted)
-                    }
-                }
-                .practiceCard(Color.btMint.opacity(0.7), radius: 16)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(question.trapTitle ?? "Not quite — look again at the rule")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.bpRoseText)
-                    Text(question.trapText ?? question.explanation)
-                        .font(.footnote)
-                        .foregroundStyle(Color.btTextDark)
-                }
-                .practiceCard(Color.bpRose)
-
+            if !correct {
                 PracticeOptionCard(letter: letter(question.correctIndex),
                                    text: question.options[question.correctIndex],
                                    look: .correct)
-
-                Text(question.explanation)
-                    .font(.footnote)
-                    .foregroundStyle(Color.btTextMuted)
             }
 
-            whyOthersCard
+            Text(question.explanation)
+                .font(.footnote)
+                .foregroundStyle(Color.btTextDark)
+                .practiceCard(correct ? Color.btMint.opacity(0.7) : Color.bpRose, radius: 16)
 
             // Feature 7: how the answer moved the skill score, and any level change.
             if let change = engine.lastChange {
@@ -420,36 +372,18 @@ struct BotPracticeView: View {
                 .foregroundStyle(delta >= 0 ? Color.btPrimary : Color.bpRoseText)
             if isReview {
                 Text(correct ? "Learned! This one won't come back unless you miss it again."
-                             : "This one will come back again in a couple of rounds.")
+                             : "It stays in your AI Coach practice until you get it right.")
                     .font(.caption)
                     .foregroundStyle(Color.btTextMuted)
             } else if !correct {
-                Text("It will come back in a couple of rounds so you can try it again.")
+                Text("Saved in your AI Coach for guided practice.")
                     .font(.caption)
                     .foregroundStyle(Color.btTextMuted)
             }
         }
     }
 
-    @ViewBuilder
-    private var whyOthersCard: some View {
-        let notes = otherNotes
-        if !notes.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Why the other answers don’t follow")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.btTextDark)
-                ForEach(notes) { note in
-                    Text("\(note.id) · \(note.text)")
-                        .font(.footnote)
-                        .foregroundStyle(Color.btTextDark)
-                }
-            }
-            .practiceCard(Color.btSurface, radius: 18)
-        }
-    }
-
-    private var otherNotes: [OtherNote] {
+    private func otherNotes(for question: Question) -> [OtherNote] {
         guard let all = question.whyNot else { return [] }
         return question.options.indices.compactMap { i in
             guard i != question.correctIndex, i < all.count, !all[i].isEmpty else { return nil }
@@ -459,7 +393,6 @@ struct BotPracticeView: View {
 
     // MARK: - 06 Practice complete
     private var completeScreen: some View {
-        let rows = skillRows
         return VStack(alignment: .leading, spacing: 14) {
             PracticeHeader(leadingSystemImage: "chevron.left",
                            leadingAction: leaveSession,
@@ -493,32 +426,7 @@ struct BotPracticeView: View {
             .frame(maxWidth: .infinity)
             .practiceCard(Color.btMint, radius: 20)
 
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Your reasoning, strengthened")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.btTextDark)
-                ForEach(rows.indices, id: \.self) { i in
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark")
-                            .font(.footnote.weight(.bold))
-                            .foregroundStyle(Color.btPrimary)
-                            .frame(width: 30, height: 30)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.btPrimary.opacity(0.5), lineWidth: 1)
-                            )
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(rows[i].title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.btTextDark)
-                            Text(rows[i].detail)
-                                .font(.caption)
-                                .foregroundStyle(Color.btTextMuted)
-                        }
-                    }
-                }
-            }
-            .practiceCard(Color.btSurface, radius: 18)
+            reviewCard
 
             // Feature 7: where the round left the skill score, and the next step.
             VStack(alignment: .leading, spacing: 12) {
@@ -536,18 +444,6 @@ struct BotPracticeView: View {
                 }
             }
             .practiceCard(Color.btSurface, radius: 18)
-
-            if let first = answers.first {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(first.correct ? "Why your first answer worked" : "Rethinking your first answer")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.btTextDark)
-                    Text(first.question.explanation)
-                        .font(.footnote)
-                        .foregroundStyle(Color.btTextDark)
-                }
-                .practiceCard(Color.bpLavender, radius: 18)
-            }
 
             if !guided && progress.shouldRecommend {
                 PracticeInfoCard(
@@ -567,6 +463,52 @@ struct BotPracticeView: View {
         }
     }
 
+    /// Review of every answered question, with short notes (doctor's feedback).
+    private var reviewCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Review your answers")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.btTextDark)
+            ForEach(Array(answers.enumerated()), id: \.element.id) { number, answer in
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("You chose \(letter(answer.chosen)) · \(answer.question.options[answer.chosen])")
+                        if !answer.correct {
+                            Text("Correct: \(letter(answer.question.correctIndex)) · \(answer.question.options[answer.question.correctIndex])")
+                                .fontWeight(.semibold)
+                        }
+                        Text(answer.question.explanation)
+                            .foregroundStyle(Color.btTextMuted)
+                        let notes = otherNotes(for: answer.question)
+                        if !notes.isEmpty {
+                            Text("Why the other answers don’t follow")
+                                .fontWeight(.semibold)
+                                .padding(.top, 4)
+                            ForEach(notes) { note in
+                                Text("\(note.id) · \(note.text)")
+                                    .foregroundStyle(Color.btTextMuted)
+                            }
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Color.btTextDark)
+                    .padding(.top, 6)
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: answer.correct ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(answer.correct ? Color.btPrimary : Color.bpRoseText)
+                        Text("\(number + 1). \(answer.question.text)")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.btTextDark)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                .tint(Color.btPrimary)
+            }
+        }
+        .practiceCard(Color.btSurface, radius: 18)
+    }
+
     /// e.g. "The practice bot got 3 of 5 · You finished ahead"
     private var botLine: String {
         let result = correctCount > botCorrect ? "You finished ahead"
@@ -576,25 +518,6 @@ struct BotPracticeView: View {
 
     private var correctCount: Int {
         answers.filter { $0.correct }.count
-    }
-
-    private var skillRows: [(title: String, detail: String)] {
-        var order: [String] = []
-        var stats: [String: (right: Int, total: Int)] = [:]
-        for answer in answers {
-            let skill = answer.question.skill ?? topicName
-            if stats[skill] == nil {
-                order.append(skill)
-                stats[skill] = (0, 0)
-            }
-            stats[skill]!.total += 1
-            if answer.correct { stats[skill]!.right += 1 }
-        }
-        return order.prefix(2).map { skill in
-            let s = stats[skill]!
-            let note = s.right == s.total ? "Strong foundation" : "Worth another look"
-            return (title: skill, detail: "\(s.right) / \(s.total) correct · \(note)")
-        }
     }
 
     // MARK: - Helpers
@@ -654,12 +577,13 @@ struct BotPracticeView: View {
 
     /// Feature 7 · smart repeats. Picks the next question for the engine's current level,
     /// never one already asked this run, in this order:
-    ///   1. a question you missed before whose review round has come (up to 2 a round,
-    ///      within one level of yours), so mistakes come back until they're learned
+    ///   1. guided practice only (from the AI Coach): a question you missed before
     ///   2. a question you've never seen, at your level
     ///   3. a question you've never seen, one level away
-    ///   4. one you already answered right, the longest ago first, at your level
-    ///   5. anything left in the subject, nearest level and longest ago first
+    ///   4. anything not answered right yet, nearest level first (in normal practice,
+    ///      questions you missed are left out: they wait in the AI Coach)
+    ///   5. only when nothing else is left: the one you saw longest ago
+    /// A question answered right does not come back while any other question is left.
     private func nextQuestion() -> Question {
         let target = engine.current.rawValue
         let all = pool.questions(for: subject)
@@ -670,8 +594,11 @@ struct BotPracticeView: View {
 
         var pick: PooledQuestion?
         isReview = false
-        if reviewsThisRun < maxReviewsPerRound,
-           let review = fresh.filter({ learning.isDue($0.key) && abs($0.level - target) <= 1 }).randomElement() {
+        // Missed questions are kept for the AI Coach: only guided practice brings them back.
+        let waiting: [PooledQuestion] = guided
+            ? fresh.filter { learning.memory(for: $0.key)?.dueRound != nil }
+            : []
+        if let review = waiting.randomElement() {
             pick = review
             isReview = true
             reviewsThisRun += 1
@@ -684,18 +611,20 @@ struct BotPracticeView: View {
             pick = unseen.filter { abs($0.level - target) == 1 }.randomElement()
         }
         if pick == nil {
-            let known: [PooledQuestion] = fresh.filter { question in
-                question.level == target && (learning.memory(for: question.key)?.isKnown ?? false)
+            // Questions answered right are left out, and so are missed ones in normal practice.
+            let rest: [PooledQuestion] = fresh.filter { question in
+                let memory = learning.memory(for: question.key)
+                if memory?.isKnown ?? false { return false }
+                return guided || memory?.dueRound == nil
             }
-            pick = known.sorted(by: seenLongAgo).first
-        }
-        if pick == nil {
-            let nearest: [PooledQuestion] = fresh.sorted { a, b in
+            pick = rest.sorted { a, b in
                 let da = abs(a.level - target)
                 let db = abs(b.level - target)
                 return da != db ? da < db : seenLongAgo(a, b)
-            }
-            pick = nearest.first
+            }.first
+        }
+        if pick == nil {
+            pick = fresh.sorted(by: seenLongAgo).first     // nothing else is left
         }
         if pick == nil {
             pick = all.randomElement()      // everything was asked this run: allow repeats
@@ -763,8 +692,8 @@ struct BotPracticeView: View {
                     "\(other) take on real players in Quick play, a room or a tournament.")
         }
         if pendingReviews > 0 {
-            return ("Mistakes come back",
-                    "\(pendingReviews) \(pendingReviews == 1 ? "question you missed comes" : "questions you missed come") back in your next rounds, until you get \(pendingReviews == 1 ? "it" : "them") right.")
+            return ("Waiting in your AI Coach",
+                    "\(pendingReviews) \(pendingReviews == 1 ? "question you missed is" : "questions you missed are") saved for guided practice, until you get \(pendingReviews == 1 ? "it" : "them") right.")
         }
         let left = unseenCount(at: level)
         if left > 0 {

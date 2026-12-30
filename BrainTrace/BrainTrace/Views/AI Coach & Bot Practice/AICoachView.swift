@@ -11,6 +11,11 @@ struct AICoachView: View {
 
     private var plan: CoachPlan { CoachPlanner.plan(from: progress.missed) }
 
+    /// Missed questions saved for guided practice, across all subjects.
+    private var waitingCount: Int {
+        LearningStore.shared.profile.memory.values.filter { $0.dueRound != nil }.count
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -22,9 +27,6 @@ struct AICoachView: View {
                     Text("Find your next step.")
                         .btFont(size: 32, weight: .semibold)
                         .foregroundStyle(Color.btTextDark)
-                    Text("Personal guidance from your recent answers.")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.btTextMuted)
                 }
                 .padding(.top, 12)
 
@@ -32,7 +34,7 @@ struct AICoachView: View {
                 ruleCard
                 focusedPracticeCard
 
-                Button("See level and progress") { onShowLevel() }
+                Button("See your progress") { onShowLevel() }
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.btPrimary)
                     .frame(maxWidth: .infinity)
@@ -80,27 +82,21 @@ struct AICoachView: View {
     }
 
     private var focusedPracticeCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("A small, focused practice")
                 .btFont(size: 20, weight: .medium)
                 .foregroundStyle(Color.btTextDark)
-            row("Guided questions", "\(plan.guidedCount)")
-            row("Your level", engine.current.title)
-            row("Hints", "Shown for every question")
-        }
-        .practiceCard(Color.btMint.opacity(0.7), radius: 18)
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(Color.btTextDark)
-            Spacer()
-            Text(value)
+            Text("\(plan.guidedCount) questions · \(engine.current.title) · hints on")
                 .font(.subheadline)
                 .foregroundStyle(Color.btPrimary)
+            Text(waitingCount == 0
+                 ? "Nothing saved yet. Questions you miss will wait for you here."
+                 : (waitingCount == 1 ? "1 missed question is waiting for you."
+                                      : "\(waitingCount) missed questions are waiting for you."))
+                .font(.footnote)
+                .foregroundStyle(Color.btTextMuted)
         }
+        .practiceCard(Color.btMint.opacity(0.7), radius: 18)
     }
 
     // MARK: - Buttons (pinned at the bottom, like the design)

@@ -211,13 +211,13 @@ struct QuizSetupScreen: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                QuizFieldLabel("Starting level")
+                QuizFieldLabel("Difficulty")
                 Menu {
                     ForEach(1...4, id: \.self) { level in
-                        Button("Level \(level)") { quiz.level = level }
+                        Button(Difficulty(rawValue: level)?.title ?? "Medium") { quiz.level = level }
                     }
                 } label: {
-                    QuizMenuLabel(text: "Level \(quiz.level)")
+                    QuizMenuLabel(text: quiz.levelName)
                 }
             }
 
@@ -262,6 +262,13 @@ struct QuizEditorScreen: View {
 
     private let letters = ["A", "B", "C", "D"]
 
+    /// Keeps questions and answers short enough to read quickly while playing.
+    private static let questionLimit = 140
+    private static let optionLimit = 50
+    private static let explanationLimit = 200
+
+    @State private var showPreview = false
+
     init(question: QuizQuestionDraft, number: Int, total: Int,
          onSave: @escaping (QuizQuestionDraft) -> Void,
          onCancel: @escaping () -> Void) {
@@ -283,6 +290,15 @@ struct QuizEditorScreen: View {
                 TextField("Write your question", text: $draft.text, axis: .vertical)
                     .lineLimit(1...4)
                     .btTextFieldStyle()
+                    .onChange(of: draft.text) {
+                        if draft.text.count > Self.questionLimit {
+                            draft.text = String(draft.text.prefix(Self.questionLimit))
+                        }
+                    }
+                Text("\(draft.text.count)/\(Self.questionLimit)")
+                    .font(.caption)
+                    .foregroundStyle(draft.text.count >= Self.questionLimit ? Color.btPrimary : Color.btMuted)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
 
             BTRowGroup {
@@ -291,12 +307,32 @@ struct QuizEditorScreen: View {
                     optionRow(index)
                 }
             }
+            Text(draft.options.indices.contains(draft.correctIndex)
+                 ? "Up to \(Self.optionLimit) characters per answer."
+                 : "Tap the circle next to the right answer to mark it as correct.")
+                .font(.footnote)
+                .foregroundStyle(Color.btMuted)
 
             VStack(alignment: .leading, spacing: 8) {
                 QuizFieldLabel("Explanation")
                 TextField("Why is this the right answer?", text: $draft.explanation, axis: .vertical)
                     .lineLimit(1...4)
                     .btTextFieldStyle()
+                    .onChange(of: draft.explanation) {
+                        if draft.explanation.count > Self.explanationLimit {
+                            draft.explanation = String(draft.explanation.prefix(Self.explanationLimit))
+                        }
+                    }
+                Text("\(draft.explanation.count)/\(Self.explanationLimit)")
+                    .font(.caption)
+                    .foregroundStyle(draft.explanation.count >= Self.explanationLimit ? Color.btPrimary : Color.btMuted)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
+            if let missing = draft.missingSummary {
+                Text(missing)
+                    .font(.footnote)
+                    .foregroundStyle(Color.btMuted)
             }
 
             Button("Save question") { onSave(draft) }
@@ -304,8 +340,62 @@ struct QuizEditorScreen: View {
                 .disabled(!draft.isComplete)
                 .opacity(draft.isComplete ? 1 : 0.5)
 
+            Button("Preview as a player") { showPreview = true }
+                .buttonStyle(BTSecondaryButtonStyle())
+                .disabled(!draft.hasQuestionText)
+                .opacity(draft.hasQuestionText ? 1 : 0.5)
+
             Button("Cancel", action: onCancel)
                 .buttonStyle(BTSecondaryButtonStyle())
+        }
+        .sheet(isPresented: $showPreview) { previewSheet }
+    }
+
+    /// How the question will look to a player (the correct answer is marked for the author).
+    private var previewSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(draft.text)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.btInk)
+                    ForEach(0..<4, id: \.self) { index in
+                        let isCorrect = draft.correctIndex == index
+                        HStack(spacing: 12) {
+                            Text(letters[index])
+                                .font(.footnote.weight(.bold))
+                                .foregroundStyle(Color.btMuted)
+                                .frame(width: 24)
+                            Text(draft.options[index].isEmpty ? "—" : draft.options[index])
+                                .font(.subheadline)
+                                .foregroundStyle(Color.btInk)
+                            Spacer(minLength: 0)
+                            if isCorrect {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Color.btPrimary)
+                            }
+                        }
+                        .padding(14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.btSurface)
+                        )
+                    }
+                    if draft.hasExplanation {
+                        Text(draft.explanation)
+                            .font(.footnote)
+                            .foregroundStyle(Color.btMuted)
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle("Preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showPreview = false }
+                }
+            }
         }
     }
 
@@ -317,6 +407,11 @@ struct QuizEditorScreen: View {
                 .frame(width: 16)
 
             TextField("Answer \(letters[index])", text: $draft.options[index])
+                .onChange(of: draft.options[index]) {
+                    if draft.options[index].count > Self.optionLimit {
+                        draft.options[index] = String(draft.options[index].prefix(Self.optionLimit))
+                    }
+                }
 
             Button { draft.correctIndex = index } label: {
                 if draft.correctIndex == index {
@@ -350,7 +445,7 @@ struct QuizListScreen: View {
         VStack(alignment: .leading, spacing: 16) {
             QuizHeadline(eyebrow: "QUIZ CREATOR · 3 OF 3",
                          title: "Ready for a second look?",
-                         subtitle: "\(quiz.displayTitle) · \(quiz.subject) · Level \(quiz.level) · \(quiz.secondsPerQuestion)s")
+                         subtitle: "\(quiz.displayTitle) · \(quiz.subject) · \(quiz.levelName) · \(quiz.secondsPerQuestion)s")
 
             ForEach(Array(quiz.questions.enumerated()), id: \.element.id) { index, question in
                 questionCard(question, index: index)
@@ -423,7 +518,7 @@ struct QuizPendingScreen: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                 Text(quiz.displayTitle)
-                Text("\(quiz.questionCountText) · \(quiz.subject) · Level \(quiz.level)")
+                Text("\(quiz.questionCountText) · \(quiz.subject) · \(quiz.levelName)")
                 Text("Submitted \(QuizFormat.day(quiz.submittedAt ?? Date())) at \(QuizFormat.time(quiz.submittedAt ?? Date()))")
             }
             .font(.footnote)
