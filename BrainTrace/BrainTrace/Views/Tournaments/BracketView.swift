@@ -14,6 +14,9 @@ struct BracketView: View {
     @Environment(TournamentStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
+    private enum Mode: String, CaseIterable { case branches = "Branches", rounds = "Rounds" }
+    @State private var mode: Mode = .branches
+
     var body: some View {
         ZStack {
             AppBackground()
@@ -22,19 +25,33 @@ struct BracketView: View {
                 BrandHeader(onBack: { dismiss() })
 
                 if let t = store.tournament(tournamentID) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Bracket")
+                            .btFont(size: 30, weight: .semibold)
+                            .foregroundColor(.btInk)
+                        Text("\(t.title) · \(t.formatLine)")
+                            .font(.subheadline)
+                            .foregroundColor(.btMuted)
+                        Picker("View", selection: $mode) {
+                            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.top, 4)
+                    }
+                    .btReadableWidth()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                }
+
+                if let t = store.tournament(tournamentID), mode == .branches {
+                    // Redraws every second so live scores move.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        BracketTreeView(tournament: t)
+                    }
+                } else if let t = store.tournament(tournamentID) {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         ScrollView(showsIndicators: false) {
                             VStack(alignment: .leading, spacing: 16) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("Bracket")
-                                        .btFont(size: 30, weight: .semibold)
-                                        .foregroundColor(.btInk)
-                                    Text("\(t.title) · \(t.formatLine)")
-                                        .font(.subheadline)
-                                        .foregroundColor(.btMuted)
-                                }
-                                .padding(.top, 8)
-
                                 if t.rounds.isEmpty {
                                     Text("Groups are drawn at random when the tournament starts. \(store.joinedPlayerIDs(in: t).count) joined so far.")
                                         .btFont(size: 13)
@@ -48,6 +65,7 @@ struct BracketView: View {
                             }
                             .btReadableWidth()
                             .padding(.horizontal, 20)
+                            .padding(.top, 12)
                             .padding(.bottom, 24)
                         }
                     }
@@ -140,12 +158,12 @@ struct GroupCard: View {
                             .accessibilityLabel(round.isFinal ? "Champion" : "Goes through")
                     }
                     Spacer()
-                    Text("\(score.correct)/\(round.questionIDs.count)")
+                    Text("\(score.points) pts")
                         .btFont(size: 13, weight: .semibold)
                         .monospacedDigit()
                         .foregroundColor(.btInk)
-                    Text(round.isClosed ? "\(Int(score.seconds))s"
-                         : score.isFinished ? "Done" : "\(score.answered)/\(round.questionIDs.count) played")
+                    Text(round.isClosed || score.isFinished ? "\(score.correct)/\(round.questionIDs.count) right"
+                         : "\(score.answered)/\(round.questionIDs.count) played")
                         .btFont(size: 11)
                         .monospacedDigit()
                         .foregroundColor(.btMuted)
@@ -174,9 +192,12 @@ private struct HostAutopilot: ViewModifier {
     @Environment(DemoSession.self) private var demo
 
     func body(content: Content) -> some View {
-        let isAdmin = appState.isAdmin(auth: auth, demo: demo)
-        content.task(id: isAdmin) {
-            guard isAdmin else { return }
+        // With simulated players (Testing mode) this phone also hosts while you play
+        // as a player, so their answers come in and rounds move on.
+        let hosts = appState.isAdmin(auth: auth, demo: demo)
+            || (appState.mode == .testing && store.hasSimulatedPlayers)
+        content.task(id: hosts) {
+            guard hosts else { return }
             while !Task.isCancelled {
                 store.autoAdvanceAll()
                 try? await Task.sleep(for: .seconds(1))
@@ -191,6 +212,9 @@ enum TournamentHistory {
     /// Once your run is over (knocked out, or the tournament finished), the tournament goes
     /// into your match history once, so it counts towards level, streak, mastery and badges.
     static func recordIfFinished(_ tournament: Tournament, store: TournamentStore, player: PlayerStore) {
+        // "Others" topics aren't one of the four mastery subjects, so they'd be
+        // wrongly counted as Logic; leave them out of match history.
+        guard !tournament.isCustomSubject else { return }
         switch store.status(in: tournament) {
         case .eliminated, .finished: break
         default: return

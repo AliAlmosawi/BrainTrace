@@ -48,7 +48,7 @@ private struct PlayerTabView: View {
     @Environment(DemoSession.self) private var demo
     @State private var shownNotice: TournamentNotice?
 
-    /// Cancellation notices are for players. Admins don't see them.
+    /// Tournament notices (cancelled, started, schedule changed) are for players. Admins don't see them.
     private var pendingNotice: TournamentNotice? {
         appState.isAdmin(auth: auth, demo: demo) ? nil : store.notices.first { !$0.seen }
     }
@@ -69,12 +69,12 @@ private struct PlayerTabView: View {
             }
         }
         .tint(Color.btPrimary)
-        // Shows a notice when an organizer cancels a tournament you joined (Ali AlMawlani).
+        // Pop-up when a tournament you joined is cancelled, starts, or changes schedule (Ali AlMawlani).
         .onChange(of: pendingNotice?.id, initial: true) {
             if shownNotice == nil { shownNotice = pendingNotice }
         }
         .sheet(item: $shownNotice) { notice in
-            NoticeSheet(notice: notice)
+            NoticeSheet(notice: notice) { selection = .tournaments }
                 .presentationDetents([.medium])
         }
     }
@@ -109,20 +109,22 @@ private struct AdminTabView: View {
     }
 }
 
-/// "Tournament cancelled" notice (from the Tournaments feature).
+/// Tournament pop-up: cancelled, started or schedule changed.
 struct NoticeSheet: View {
     let notice: TournamentNotice
+    /// Opens the Tournaments tab (offered when the tournament has started).
+    var onOpenTournaments: () -> Void = {}
 
     @Environment(TournamentStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "bell.badge")
+            Image(systemName: notice.icon)
                 .btFont(size: 34)
-                .foregroundStyle(Color.btPrimary)
+                .foregroundStyle(notice.kind == .cancelled ? Color.btDanger : Color.btPrimary)
 
-            Text("Tournament cancelled")
+            Text(notice.heading)
                 .btFont(size: 22, weight: .semibold)
                 .foregroundStyle(Color.btInk)
 
@@ -137,8 +139,18 @@ struct NoticeSheet: View {
 
             Spacer(minLength: 8)
 
-            Button("OK") { dismiss() }
+            if notice.kind == .started {
+                Button("Go to tournament") {
+                    onOpenTournaments()
+                    dismiss()
+                }
                 .buttonStyle(BTPrimaryButtonStyle())
+                Button("Later") { dismiss() }
+                    .buttonStyle(BTSecondaryButtonStyle())
+            } else {
+                Button("OK") { dismiss() }
+                    .buttonStyle(BTPrimaryButtonStyle())
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

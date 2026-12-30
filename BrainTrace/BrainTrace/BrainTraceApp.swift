@@ -8,12 +8,22 @@
 import SwiftUI
 import FirebaseCore
 import FirebaseAppCheck
+import UserNotifications
 
-class AppDelegate: NSObject, UIApplicationDelegate {
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   func application(_ application: UIApplication,
                    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
     FirebaseApp.configure()
+    UNUserNotificationCenter.current().delegate = self
     return true
+  }
+
+  /// Show alerts as banners while the app is open, except tournament changes that
+  /// already appear as the in-app pop-up (MainTabView), so the player isn't told twice.
+  func userNotificationCenter(_ center: UNUserNotificationCenter,
+                              willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    if notification.request.content.userInfo[TournamentNotifier.hasPopUpKey] as? Bool == true { return [] }
+    return [.banner, .list, .sound]
   }
 }
 

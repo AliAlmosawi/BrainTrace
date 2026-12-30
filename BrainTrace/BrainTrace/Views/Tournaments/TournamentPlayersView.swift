@@ -178,22 +178,24 @@ struct TournamentPlayersView: View {
                 .foregroundColor(.btInk)
             ForEach(standings) { s in
                 HStack(spacing: 12) {
-                    Text(ordinal(s.rank))
+                    Text(s.placeText)
                         .btFont(size: 12, weight: .semibold)
-                        .foregroundColor(s.rank <= 3 ? .btWarmText : .btMuted)
-                        .frame(width: 36, alignment: .leading)
+                        .foregroundColor(s.rank <= 3 && !s.isStillIn ? .btWarmText : .btMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: 58, alignment: .leading)
                     InitialsAvatar(name: s.name)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(s.name)
                             .btFont(size: 14, weight: .semibold)
                             .foregroundColor(.btInk)
-                        Text("\(s.correct)/\(s.answered) correct across \(s.roundReached) round\(s.roundReached == 1 ? "" : "s")")
+                        Text(s.resultText)
                             .btFont(size: 11)
                             .foregroundColor(.btMuted)
                     }
                     Spacer()
-                    BadgePill(text: t.isComplete ? (s.rank == 1 ? "CHAMPION" : "FINISHED")
-                              : s.isStillIn ? "STILL IN" : "OUT · R\(s.roundReached)",
+                    BadgePill(text: s.resultText == "Champion" ? "CHAMPION"
+                              : s.isStillIn ? "STILL IN" : "ELIMINATED",
                               style: s.isStillIn || s.rank == 1 ? .mint : .lavender)
                 }
             }

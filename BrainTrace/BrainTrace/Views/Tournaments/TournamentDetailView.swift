@@ -57,6 +57,7 @@ struct TournamentDetailView: View {
                             }
 
                             if appState.mode == .testing {
+                                DemoSimulatedPlayers(tournament: t)   // DEMO ONLY: remove with DemoMode.swift
                                 DemoTimeControls(tournament: t)   // DEMO ONLY: remove with DemoMode.swift
                             }
                         }
@@ -162,7 +163,7 @@ struct TournamentDetailView: View {
                         detailRow("person.3", t.groupSize == 2 ? "1-on-1 knockout" : "Random groups of \(t.groupSize)",
                                   "The top player in each group goes through.")
                         detailRow("checklist", "\(t.questionsPerRound) questions a round · \(t.secondsPerQuestion)s each",
-                                  "Most correct wins; ties go to the fastest.")
+                                  "Up to 100 points a question; faster right answers score more.")
                         detailRow("trophy", "Final standings: 1st, 2nd, 3rd…",
                                   "Players knocked out later place higher.")
                         detailRow("slider.horizontal.3", "Levels \(t.minLevel)–\(t.maxLevel) · \(t.subject)",
@@ -180,11 +181,13 @@ struct TournamentDetailView: View {
         if phase == .cancelled { return ("xmark.circle", "This tournament was cancelled", "No scores will be recorded.") }
         switch status {
         case .finished(let place):
-            return ("trophy", place == 1 ? "You won this tournament!" : "You finished \(ordinal(place))",
-                    "Out of \(t.bracketPlayerIDs.count) players. See the final standings.")
-        case .eliminated(let round, let place):
-            return ("flag", "Knocked out in \(t.roundName(round).lowercased())",
-                    "You're \(ordinal(place)) so far. Final places are set when the tournament ends.")
+            let you = store.standings(for: t).first(where: \.isYou)
+            return ("trophy", place == 1 ? "You won this tournament!" : (you?.resultText ?? "Finished"),
+                    "You finished \(you?.placeText ?? ordinal(place)) of \(t.bracketPlayerIDs.count). See the final standings.")
+        case .eliminated(let round, _):
+            let you = store.standings(for: t).first(where: \.isYou)
+            return ("flag", "Eliminated in \(t.roundName(round).lowercased())",
+                    "You share \(you?.placeText ?? "–") of \(t.bracketPlayerIDs.count). Follow the bracket to see who wins.")
         case .upcoming(let round, _), .playing(let round, _), .waitingForGroup(let round, _), .advanced(let round):
             return ("play.circle", "You're in \(t.roundName(round).lowercased())", "Open the tournament to play your group.")
         case .waitingForDraw:
@@ -354,8 +357,20 @@ struct TournamentDetailView: View {
                 .btFont(size: 14)
                 .foregroundColor(.btMuted)
         } else if phase != .ended {
-            Button("Cancel tournament") { showCancelConfirm = true }
-                .buttonStyle(BTButtonStyle(kind: .secondary))
+            Button(role: .destructive) {
+                showCancelConfirm = true
+            } label: {
+                Text("Cancel tournament")
+                    .btFont(size: 16, weight: .semibold)
+                    .foregroundStyle(Color.btDanger)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(
+                        Capsule().fill(Color.white)
+                            .overlay(Capsule().stroke(Color.btDanger.opacity(0.35), lineWidth: 1))
+                    )
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -374,7 +389,7 @@ struct TournamentDetailView: View {
                         .btFont(size: 17, weight: .semibold)
                         .foregroundColor(.btInk)
                     ForEach(Array(top.dropFirst())) { s in
-                        Text("\(ordinal(s.rank)): \(s.name)")
+                        Text("\(s.placeText): \(s.name)")
                             .btFont(size: 13)
                             .foregroundColor(.btMuted)
                     }
@@ -533,7 +548,7 @@ struct CapacityEditor: View {
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color.btMintFill.opacity(0.6)))
 
-                stepButton("plus", disabled: tournament.capacity >= 100_000) {
+                stepButton("plus", disabled: tournament.capacity >= Tournament.maxCapacity) {
                     set(tournament.capacity + 1)
                 }
             }
@@ -544,7 +559,7 @@ struct CapacityEditor: View {
                 quick("+50", 50)
             }
 
-            Text("\(max(0, tournament.capacity - tournament.participantCount)) places open. Can't go below the \(tournament.participantCount) learners who have joined.")
+            Text("\(max(0, tournament.capacity - tournament.participantCount)) places open. Up to \(Tournament.maxCapacity), and can't go below the \(tournament.participantCount) learners who have joined.")
                 .btFont(size: 12)
                 .foregroundColor(.btMuted)
         }
@@ -554,7 +569,7 @@ struct CapacityEditor: View {
         .onAppear { text = String(tournament.capacity) }
         .onChange(of: tournament.capacity) { text = String(tournament.capacity) }
         .onChange(of: text) {
-            let digits = String(text.filter(\.isNumber).prefix(6))   // numbers only
+            let digits = String(text.filter(\.isNumber).prefix(3))   // numbers only, max 256
             if digits != text { text = digits }
         }
         .onChange(of: isFocused) {
@@ -596,9 +611,10 @@ struct CapacityEditor: View {
     }
 
     private func quick(_ title: String, _ delta: Int) -> some View {
-        let blocked = delta < 0 && tournament.capacity <= minimum
+        let blocked = delta < 0 ? tournament.capacity <= minimum : tournament.capacity >= Tournament.maxCapacity
         return Button {
-            set(max(minimum, tournament.capacity + delta))   // quick buttons stop at the minimum
+            // quick buttons stop at the minimum and at the maximum
+            set(min(Tournament.maxCapacity, max(minimum, tournament.capacity + delta)))
         } label: {
             Text(title)
                 .btFont(size: 13, weight: .semibold)
