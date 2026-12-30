@@ -10,12 +10,20 @@ import SwiftUI
 // Figma: Sign up · 01 / Create account
 struct SignUpView: View {
     @Environment(AuthService.self) private var auth
+    @Environment(\.dismiss) private var dismiss
+    /// Opened from Log in's "New here?" link: going to Log in again just goes back.
+    var openedFromLogin = false
     @State private var email = ""       // only lives while this page is open
     @State private var password = ""    // never stored; sent only to Firebase
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showIdentity = false
     @State private var failedAttempts = 0   // drives the shake animation
+    @FocusState private var emailFocused: Bool
+    @State private var passwordFocused = false
+
+    /// The account was made and the player came back from profile setup.
+    private var accountCreated: Bool { auth.isSignedIn && auth.needsOnboarding }
 
     private var passwordLongEnough: Bool { password.count >= 8 }
 
@@ -45,15 +53,23 @@ struct SignUpView: View {
                                     .foregroundStyle(Color.btInk)
                                 TextField("ari@example.com", text: $email)
                                     .keyboardType(.emailAddress)
+                                    .textContentType(.emailAddress)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
+                                    .focused($emailFocused)
+                                    .submitLabel(.next)
+                                    .onSubmit { passwordFocused = true }   // Return → password
                                     .btTextFieldStyle()
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Create a password").font(.subheadline).bold()
                                     .foregroundStyle(Color.btInk)
-                                BTPasswordField("Create a password", text: $password)
+                                BTPasswordField("Create a password", text: $password,
+                                                isFocused: $passwordFocused)
+                                    .textContentType(.newPassword)
+                                    .submitLabel(.join)
+                                    .onSubmit { if !isLoading { createAccount() } }   // Return → create
                                 // Hint turns into a green tick once the 8-character rule is met.
                                 Label("Use at least 8 characters.",
                                       systemImage: passwordLongEnough ? "checkmark.circle.fill" : "circle")
@@ -80,11 +96,6 @@ struct SignUpView: View {
                             }
                         }
                         .btAppear(delay: 0.2)
-
-                        Text("By creating an account, you agree to the Terms and Privacy Policy.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.btMuted)
-                            .btAppear(delay: 0.2)
                     }
                     .btReadableWidth()
                     .padding()
@@ -98,18 +109,23 @@ struct SignUpView: View {
                         if isLoading {
                             ProgressView().tint(.white)
                         } else {
-                            Text("Create account")
+                            Text(accountCreated ? "Continue" : "Create account")
                         }
                     }
                     .buttonStyle(BTPrimaryButtonStyle())
                     .disabled(isLoading)
 
-                    NavigationLink {
-                        LoginView()
-                    } label: {
-                        Text("Already a member? Log in")
+                    if openedFromLogin {
+                        Button("Already a member? Log in") { dismiss() }
+                            .buttonStyle(BTSecondaryButtonStyle())
+                    } else {
+                        NavigationLink {
+                            LoginView(openedFromSignUp: true)
+                        } label: {
+                            Text("Already a member? Log in")
+                        }
+                        .buttonStyle(BTSecondaryButtonStyle())
                     }
-                    .buttonStyle(BTSecondaryButtonStyle())
                 }
                 .padding()
                 .btAppear(delay: 0.3)
@@ -130,7 +146,7 @@ struct SignUpView: View {
     // Creates the Firebase account, then continues to profile setup.
     private func createAccount() {
         // Account already created (user came back from setup) — just continue.
-        if auth.isSignedIn && auth.needsOnboarding {
+        if accountCreated {
             showIdentity = true
             return
         }

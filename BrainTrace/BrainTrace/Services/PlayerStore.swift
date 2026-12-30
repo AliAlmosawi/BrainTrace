@@ -87,7 +87,9 @@ final class PlayerStore {
                       quizzes: QuizStore.shared.quizzes,
                       quizzesSavedAt: QuizStore.shared.savedAt,
                       friends: FriendStore.shared.friends,
-                      friendsSavedAt: FriendStore.shared.savedAt)
+                      friendsSavedAt: FriendStore.shared.savedAt,
+                      learning: LearningStore.shared.profile,
+                      learningSavedAt: LearningStore.shared.savedAt)
     }
 
     /// Takes in the merged copy after the cloud copy arrived.
@@ -105,6 +107,9 @@ final class PlayerStore {
         }
         if let friends = merged.friends, merged.friendsSavedAt != FriendStore.shared.savedAt {
             FriendStore.shared.applyCloud(friends, savedAt: merged.friendsSavedAt)
+        }
+        if let learning = merged.learning, merged.learningSavedAt != LearningStore.shared.savedAt {
+            LearningStore.shared.applyCloud(learning, savedAt: merged.learningSavedAt)
         }
         saveOnPhone()
         LeaderboardService.publish(self)   // points may have changed (Feature 11)

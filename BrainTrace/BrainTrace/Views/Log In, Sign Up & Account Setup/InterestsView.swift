@@ -12,7 +12,9 @@ struct InterestsView: View {
     @Environment(AuthService.self) private var auth
     @Environment(PlayerStore.self) private var player
     @State private var selected: Set<String> = ["Logic", "Science", "Tech"]
-    @State private var startLevel: Double = 2
+    // Practice never goes below the lowest level, so new players start from Easy
+    // and the adaptive difficulty (Feature 7) moves them up as they improve.
+    @State private var startLevel: Double = 1
     @State private var ceilingLevel: Double = 4
 
     private let subjects: [(name: String, icon: String)] = [
@@ -63,8 +65,10 @@ struct InterestsView: View {
                                     .bold()
                                     .foregroundStyle(Color.btInk)
 
-                                levelRow(title: "Starting level", value: $startLevel)
-                                levelRow(title: "Challenge ceiling", value: $ceilingLevel)
+                                levelRow(title: "Lowest level", value: $startLevel, range: 1...4)
+                                // The ceiling can't go below the lowest level.
+                                levelRow(title: "Challenge ceiling", value: $ceilingLevel,
+                                         range: startLevel...4)
 
                                 HStack {
                                     Text("Foundation")
@@ -74,7 +78,7 @@ struct InterestsView: View {
                                 .font(.caption)
                                 .foregroundStyle(Color.btMuted)
 
-                                Text("AI adapts within levels \(Int(startLevel))–\(Int(ceilingLevel)).")
+                                Text(rangeText)
                                     .font(.footnote)
                                     .foregroundStyle(Color.btMuted)
                             }
@@ -111,11 +115,23 @@ struct InterestsView: View {
                         Text("Let’s start learning")
                     }
                     .buttonStyle(BTPrimaryButtonStyle())
+                    .disabled(selected.isEmpty)
+
+                    if selected.isEmpty {
+                        Text("Pick at least one subject.")
+                            .font(.footnote)
+                            .foregroundStyle(Color.btMuted)
+                    }
                 }
                 .padding()
+                .animation(.snappy, value: selected.isEmpty)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        // Raising the lowest level above the ceiling pushes the ceiling up with it.
+        .onChange(of: startLevel) {
+            if ceilingLevel < startLevel { ceilingLevel = startLevel }
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Brain Trace").font(.headline)
@@ -163,17 +179,37 @@ struct InterestsView: View {
         .buttonStyle(.plain)
     }
 
-    private func levelRow(title: String, value: Binding<Double>) -> some View {
+    /// "Practice adapts between Easy and Expert." (or "stays at Hard" when both match)
+    private var rangeText: String {
+        let low = levelName(startLevel), high = levelName(ceilingLevel)
+        return low == high ? "Practice stays at \(low)."
+                           : "Practice adapts between \(low) and \(high) as you improve."
+    }
+
+    private func levelName(_ value: Double) -> String {
+        (Difficulty(rawValue: Int(value)) ?? .easy).title
+    }
+
+    private func levelRow(title: String, value: Binding<Double>,
+                          range: ClosedRange<Double>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).foregroundStyle(Color.btInk)
                 Spacer()
-                Text("Level \(Int(value.wrappedValue))")
+                Text("Level \(Int(value.wrappedValue)) · \(levelName(value.wrappedValue))")
                     .bold()
                     .foregroundStyle(Color.btPrimary)
+                    .contentTransition(.numericText())
             }
-            Slider(value: value, in: 1...4, step: 1)
-                .tint(Color.btPrimary)
+            // A slider needs a real range; when the ceiling is pinned at Expert there's nothing to slide.
+            if range.lowerBound < range.upperBound {
+                Slider(value: value, in: range, step: 1)
+                    .tint(Color.btPrimary)
+            } else {
+                Slider(value: .constant(4), in: 1...4, step: 1)
+                    .tint(Color.btPrimary)
+                    .disabled(true)
+            }
         }
     }
 }

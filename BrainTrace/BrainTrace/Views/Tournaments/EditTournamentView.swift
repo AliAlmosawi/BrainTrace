@@ -21,6 +21,9 @@ struct EditTournamentView: View {
     @State private var durationMinutes = 30
     @State private var minLevel = 1
     @State private var maxLevel = 4
+    @State private var groupSize = 4
+    @State private var questionsPerRound = 5
+    @State private var secondsPerQuestion = 30
     @State private var errorMessage: String?
     @State private var hasLoaded = false
 
@@ -33,6 +36,18 @@ struct EditTournamentView: View {
             }
             .listRowBackground(Color.btSurface)
 
+            Section("Format · knockout") {
+                Picker("Players per group", selection: $groupSize) {
+                    Text("1 v 1").tag(2)
+                    Text("3").tag(3)
+                    Text("4").tag(4)
+                }
+                .pickerStyle(.segmented)
+                Stepper("\(questionsPerRound) questions per round", value: $questionsPerRound, in: 1...15)
+                Stepper("\(secondsPerQuestion) seconds per question", value: $secondsPerQuestion, in: 10...120, step: 5)
+            }
+            .listRowBackground(Color.btSurface)
+
             Section("Difficulty") {
                 Stepper("Lowest level: \(minLevel)", value: $minLevel, in: 1...maxLevel)
                 Stepper("Highest level: \(maxLevel)", value: $maxLevel, in: minLevel...4)
@@ -41,7 +56,7 @@ struct EditTournamentView: View {
 
             Section {
                 DatePicker("Starts", selection: $startsAt, in: Date()...)
-                Stepper("Lasts \(durationMinutes) minutes", value: $durationMinutes, in: 5...180, step: 5)
+                Stepper("Window: \(durationMinutes) minutes", value: $durationMinutes, in: 5...180, step: 5)
             } header: {
                 Text("Schedule")
             } footer: {
@@ -79,13 +94,18 @@ struct EditTournamentView: View {
         durationMinutes = t.durationMinutes
         minLevel = t.minLevel
         maxLevel = t.maxLevel
+        groupSize = t.groupSize
+        questionsPerRound = t.questionsPerRound
+        secondsPerQuestion = t.secondsPerQuestion
     }
 
     private func save() {
         guard let t = store.tournament(tournamentID) else { return }
         do {
             try store.updateDetails(of: t, title: title, summary: summary, startsAt: startsAt,
-                                    durationMinutes: durationMinutes, minLevel: minLevel, maxLevel: maxLevel)
+                                    durationMinutes: durationMinutes, minLevel: minLevel, maxLevel: maxLevel,
+                                    groupSize: groupSize, questionsPerRound: questionsPerRound,
+                                    secondsPerQuestion: secondsPerQuestion)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

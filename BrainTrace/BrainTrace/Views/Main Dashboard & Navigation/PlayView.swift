@@ -6,7 +6,7 @@
 //  Integration hub: links every play mode that exists so far.
 //  Feature 2 (Main Dashboard & Navigation) owns the final design of this screen.
 //
-//  Built so far:      Bot practice + AI Practice Match (Feature 8), Create room and
+//  Built so far:      Practice + Guided practice (Feature 8), Create room and
 //                     Join room (Feature 3), Create a quiz (Feature 12), Quick play (Feature 2)
 //
 
@@ -46,8 +46,8 @@ struct PlayView: View {
                 // Solo practice (Feature 8 · Ali Hubail)
                 Button { practiceEntry = .botPractice } label: {
                     BTRowGroup {
-                        BTListRow(icon: "dumbbell", title: "Bot practice",
-                                  subtitle: "Solo rounds · Your pace, no pressure")
+                        BTListRow(icon: "dumbbell", title: "Practice",
+                                  subtitle: "Solo rounds that adapt to your level")
                     }
                 }
                 .buttonStyle(.plain)
@@ -109,7 +109,14 @@ struct PlayView: View {
                         .autocorrectionDisabled()
                         .btTextFieldStyle()
                         .focused($codeFocused)
-                        .onChange(of: roomCode) { joinError = nil }
+                        .submitLabel(.join)
+                        .onSubmit { if codeIsComplete && !isJoining { joinRoom() } }   // Return → join
+                        .onChange(of: roomCode) {
+                            joinError = nil
+                            // Codes are 6 letters/numbers: stop there.
+                            let code = RoomService.normalize(roomCode)
+                            if code.count > 6 { roomCode = String(code.prefix(6)) }
+                        }
                     Button {
                         joinRoom()
                     } label: {
@@ -128,13 +135,13 @@ struct PlayView: View {
                 }
                 .animation(.snappy, value: joinError)
 
-                // AI Practice Match (Feature 8 · Ali Hubail)
+                // Guided practice (Feature 8 · Ali Hubail)
                 BTCard {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("AI Practice Match")
+                        Text("Guided practice")
                             .font(.headline)
                             .foregroundStyle(Color.btInk)
-                        Text("Unranked · Hints · No timer")
+                        Text("A hint on every question · unranked")
                             .font(.footnote)
                             .foregroundStyle(Color.btMuted)
                         Button("Start") { practiceEntry = .guidedPractice }

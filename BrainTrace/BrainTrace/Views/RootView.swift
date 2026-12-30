@@ -35,6 +35,7 @@ struct RootView: View {
             player.switchUser(id: auth.user?.uid, email: auth.user?.email)
             QuizStore.shared.switchUser(id: auth.user?.uid)   // Feature 12: this account's quizzes
             FriendStore.shared.switchUser(id: auth.user?.uid) // Feature 11: this account's friends
+            LearningStore.shared.switchUser(id: auth.user?.uid) // Feature 7: this account's skill scores
             StudyReminders.shared.switchUser(id: auth.user?.uid) // A5: this account's reminders
             tournaments.setCurrentUser(id: auth.user?.uid, name: player.displayName)
         }

@@ -12,6 +12,7 @@ import Foundation
 import Observation
 import FirebaseAuth
 import FirebaseCore
+import FirebaseFirestore
 
 /// The bits of the Firebase user the UI needs.
 nonisolated struct AuthUser: Equatable, Sendable {
@@ -32,9 +33,17 @@ final class AuthService {
     /// profile setup screens (Identity → Interests) before reaching Home.
     private(set) var needsOnboarding = false
 
-    /// `true` when the signed-in Firebase account has the `admin` custom claim.
-    /// Roles come from Firebase (set server-side); the app never grants them.
+    /// `true` when the signed-in account is listed in Firestore `admins/{uid}`
+    /// (or has the older `admin` custom claim). Admins are only added or removed in the
+    /// Firebase console; the security rules stop the app from writing to `admins`.
     private(set) var isAdmin = false
+
+    /// The account whose admin check has finished. Until it matches the signed-in account,
+    /// the app waits instead of briefly showing the player tabs to an admin.
+    private(set) var roleCheckedUID: String?
+
+    /// `true` once we know whether the signed-in account is an admin.
+    var isRoleKnown: Bool { user != nil && roleCheckedUID == user?.uid }
 
     var isSignedIn: Bool { user != nil }
 
@@ -106,6 +115,7 @@ final class AuthService {
             try Auth.auth().signOut()
             needsOnboarding = false
             isAdmin = false
+            roleCheckedUID = nil
             user = nil
         } catch {
             throw AuthServiceError(error)
@@ -161,14 +171,29 @@ final class AuthService {
 
     // MARK: - Helpers
 
-    /// Reads the account type from the Firebase ID token.
+    /// Works out whether this account is an admin: a document `admins/{uid}` made in the
+    /// Firebase console, or the older `admin: true` custom claim on the sign-in token.
     private func refreshRole() async {
         guard let current = Auth.auth().currentUser else {
             isAdmin = false
+            roleCheckedUID = nil
             return
         }
-        let result = try? await current.getIDTokenResult()
-        isAdmin = (result?.claims["admin"] as? Bool) == true
+        let token = try? await current.getIDTokenResult()
+        if (token?.claims["admin"] as? Bool) == true {
+            guard Auth.auth().currentUser?.uid == current.uid else { return }
+            isAdmin = true
+            roleCheckedUID = current.uid
+            return
+        }
+        // Read from the server so an admin added or removed in the console counts straight away.
+        let listed = try? await Firestore.firestore()
+            .collection("admins").document(current.uid)
+            .getDocument(source: .server)
+        // Ignore the answer if someone else signed in meanwhile.
+        guard Auth.auth().currentUser?.uid == current.uid else { return }
+        isAdmin = listed?.exists == true
+        roleCheckedUID = current.uid
     }
 
     private func validate(email: String, password: String) throws {

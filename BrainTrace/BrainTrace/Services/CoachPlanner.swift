@@ -83,7 +83,7 @@ enum CoachPlanner {
                          ruleText: tip.ruleText,
                          missedNumbers: numbers,
                          reviewTitle: review,
-                         guidedCount: 3)
+                         guidedCount: 5)   // a practice round is 5 questions (Feature 7)
     }
 
     private static func list(_ numbers: [Int], last: String) -> String {

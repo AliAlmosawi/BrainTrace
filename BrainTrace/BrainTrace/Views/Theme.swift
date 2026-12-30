@@ -9,6 +9,32 @@
 
 import SwiftUI
 
+// MARK: - Appearance (Settings → Appearance)
+
+/// Light or Dark inside the app. Until the player picks one (stored value is empty),
+/// the app follows the phone.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case light, dark
+
+    static let storageKey = "settings.appearance"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme { self == .dark ? .dark : .light }
+
+    /// The scheme to force for a stored value ("" = not chosen yet → follow the phone).
+    static func colorScheme(for stored: String) -> ColorScheme? {
+        AppAppearance(rawValue: stored)?.colorScheme
+    }
+}
+
 // MARK: - Brand colors
 //
 // "Sand & sea" in Light mode and "Deep ocean" in Dark mode.
@@ -395,13 +421,18 @@ struct BTPasswordField: View {
     let placeholder: String
     @Binding var text: String
 
+    /// Lets the screen put the cursor here, e.g. when Return is pressed in the email field.
+    /// `.submitLabel` and `.onSubmit` set on this view reach the inner fields as usual.
+    @Binding var isFocused: Bool
+
     @State private var isVisible = false
     @FocusState private var focus: Field?
     private enum Field { case hidden, shown }
 
-    init(_ placeholder: String, text: Binding<String>) {
+    init(_ placeholder: String, text: Binding<String>, isFocused: Binding<Bool> = .constant(false)) {
         self.placeholder = placeholder
         _text = text
+        _isFocused = isFocused
     }
 
     var body: some View {
@@ -433,6 +464,12 @@ struct BTPasswordField: View {
             .accessibilityLabel(isVisible ? "Hide password" : "Show password")
         }
         .btTextFieldStyle()
+        .onChange(of: isFocused) {
+            if isFocused, focus == nil { focus = isVisible ? .shown : .hidden }
+        }
+        .onChange(of: focus) {
+            if isFocused != (focus != nil) { isFocused = focus != nil }
+        }
     }
 }
 

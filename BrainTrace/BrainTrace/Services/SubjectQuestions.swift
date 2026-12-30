@@ -12,13 +12,27 @@
 import Foundation
 
 extension QuestionBank {
-    /// Built-in questions per subject. Logic = the original set plus easy ones.
+    /// Built-in questions per subject: 15 per level, 60 per subject, 240 in all.
+    /// Logic = the original set plus easy ones plus the larger sets in LogicQuestions.swift, etc.
     static let bySubject: [QuizSubject: [Question]] = [
-        .logic: all + easyLogic,
-        .science: science,
-        .history: history,
-        .tech: tech,
+        .logic: all + easyLogic + moreLogic,
+        .science: science + moreScience,
+        .history: history + moreHistory,
+        .tech: tech + moreTech,
     ]
+
+    /// Shorthand used by the larger question sets. `notes` explains each *wrong*
+    /// option in order; the empty note for the right answer is added here, so the
+    /// "why not" notes always line up with the options.
+    static func q(_ level: Difficulty, _ text: String, _ options: [String], answer: Int,
+                  explain: String, hint: String, hint2: String, skill: String,
+                  notes: [String]) -> Question {
+        var whyNot = notes
+        whyNot.insert("", at: min(max(answer, 0), whyNot.count))
+        return Question(text: text, options: options, correctIndex: answer,
+                        explanation: explain, hint: hint, difficulty: level,
+                        secondHint: hint2, skill: skill, whyNot: whyNot)
+    }
 
     /// The full built-in question (with hints and notes) for a question key, if it is one.
     static func builtIn(key: String) -> Question? {

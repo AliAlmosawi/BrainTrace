@@ -46,7 +46,7 @@ struct QuickPlayCard: View {
                     .foregroundStyle(Color.btPrimary.opacity(0.4))
                     .accessibilityHidden(true)
             }
-            Text("Your next aha starts here.")
+            Text("Jump into a quick match with other players.")
                 .font(.headline)
                 .foregroundStyle(Color.btTextDark)
             // Matches QuickPlayService: 5 questions · 2–4 curious minds · ~3 min
@@ -149,7 +149,8 @@ struct DashboardTournamentRow: View {
                     Text(tournament.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.btTextDark)
-                    Text("\(tournament.time) · \(tournament.theme)")
+                    Text(tournament.theme.isEmpty ? tournament.time
+                                                  : "\(tournament.time) · \(tournament.theme)")
                         .font(.caption)
                         .foregroundStyle(Color.btTextMuted)
                 }

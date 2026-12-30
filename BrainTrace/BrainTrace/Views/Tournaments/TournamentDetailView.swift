@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import Combine
 
 struct TournamentDetailView: View {
     let id: UUID
@@ -22,21 +21,14 @@ struct TournamentDetailView: View {
 
     @State private var showLeaveConfirm = false
     @State private var showCancelConfirm = false
+    @State private var showFinishConfirm = false
     @State private var showPlay = false
     @State private var showResults = false
     @State private var showEditDetails = false
+    @State private var showBracket = false
     @State private var errorMessage: String?
 
     private var tournament: Tournament? { store.tournament(id) }
-
-    /// Feature 4: once the tournament has ended, a first place is saved as a win.
-    private func settleWin() {
-        guard let t = tournament, t.currentPhase == .ended, store.attempt(for: t.id).isFinished else { return }
-        let results = store.results(for: t)
-        guard let you = results.you, you.rank == 1 else { return }
-        PlayerStore.shared.settleTournament(id: t.id, won: true,
-                                            shared: results.standings.filter { $0.rank == 1 }.count > 1)
-    }
 
     var body: some View {
         ZStack {
@@ -71,15 +63,16 @@ struct TournamentDetailView: View {
                         .btReadableWidth()
                         .padding(.horizontal, 20)
                         .padding(.top, 12)
-                        .padding(.bottom, 110)      // was 24
+                        .padding(.bottom, 110)
                     }
-                    .scrollDismissesKeyboard(.interactively)   // new
+                    .scrollDismissesKeyboard(.interactively)
                 } else {
                     Spacer()
                 }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .hostsTournaments()          // admins: starts the tournament and moves rounds on
         .fullScreenCover(isPresented: $showPlay) {
             PlaySessionView(tournamentID: id)
         }
@@ -89,9 +82,14 @@ struct TournamentDetailView: View {
         .navigationDestination(isPresented: $showEditDetails) {
             EditTournamentView(tournamentID: id)
         }
-        .onAppear(perform: settleWin)
+        .navigationDestination(isPresented: $showBracket) {
+            BracketView(tournamentID: id)
+        }
+        .onAppear {
+            if let t = tournament { TournamentHistory.recordIfFinished(t, store: store, player: PlayerStore.shared) }
+        }
         .announcesNewBadges()      // Feature 10: e.g. a badge for the tournament win
-        .alert("Leave the tournament?", isPresented: $showLeaveConfirm) {   // centred (dialogs were anchored at the top)
+        .alert("Leave the tournament?", isPresented: $showLeaveConfirm) {
             Button("Leave tournament", role: .destructive) {
                 if let t = tournament { store.leave(t) }
             }
@@ -99,13 +97,21 @@ struct TournamentDetailView: View {
         } message: {
             Text("You'll give up your place. You can rejoin while places are open.")
         }
-        .alert("Cancel this tournament?", isPresented: $showCancelConfirm) {   // centred (dialogs were anchored at the top)
+        .alert("Cancel this tournament?", isPresented: $showCancelConfirm) {
             Button("Confirm cancellation", role: .destructive) {
                 if let t = tournament { store.cancel(t) }
             }
             Button("Keep tournament", role: .cancel) {}
         } message: {
             Text("Everyone who joined will see a notice the next time they open the app.")
+        }
+        .alert("Finish the tournament now?", isPresented: $showFinishConfirm) {
+            Button("Finish now", role: .destructive) {
+                if let t = tournament { store.finishNow(t) }
+            }
+            Button("Keep playing", role: .cancel) {}
+        } message: {
+            Text("The current round is scored as it stands and the standings become final.")
         }
         .alert(
             "Something went wrong",
@@ -123,13 +129,11 @@ struct TournamentDetailView: View {
     // MARK: Player view
 
     private func playerContent(_ t: Tournament) -> some View {
-        let joined = store.isJoined(t)
-        let attempt = store.attempt(for: t.id)
-
-        // Refreshes every second so buttons change when the lobby opens or the tournament starts.
-        return TimelineView(.periodic(from: .now, by: 1)) { context in
+        // Refreshes every second so buttons change when the lobby opens or a round starts.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
             let phase = t.phase(at: context.date)
-            let info = statusInfo(t, joined: joined, attempt: attempt, phase: phase)
+            let status = store.status(in: t, at: context.date)
+            let info = statusInfo(t, status: status, phase: phase)
 
             VStack(alignment: .leading, spacing: 16) {
                 card(fill: .btMintFill) {
@@ -155,83 +159,102 @@ struct TournamentDetailView: View {
 
                 card {
                     VStack(alignment: .leading, spacing: 14) {
-                        detailRow("checklist", "\(t.questionCount) questions · ~\(t.durationMinutes) minutes", t.subject)
-                        detailRow("timer", "\(t.secondsPerQuestion) seconds per question", "Unanswered questions score zero.")
-                        detailRow("slider.horizontal.3", "Levels \(t.minLevel)–\(t.maxLevel)", "Your ceiling stays in place.")
-                        detailRow("scalemass", "Fair final standings", "Equal scores share a place.")
+                        detailRow("person.3", t.groupSize == 2 ? "1-on-1 knockout" : "Random groups of \(t.groupSize)",
+                                  "The top player in each group goes through.")
+                        detailRow("checklist", "\(t.questionsPerRound) questions a round · \(t.secondsPerQuestion)s each",
+                                  "Most correct wins; ties go to the fastest.")
+                        detailRow("trophy", "Final standings: 1st, 2nd, 3rd…",
+                                  "Players knocked out later place higher.")
+                        detailRow("slider.horizontal.3", "Levels \(t.minLevel)–\(t.maxLevel) · \(t.subject)",
+                                  "Multiple choice, true/false, fill in the blank and more.")
                     }
                 }
 
-                actions(t, joined: joined, attempt: attempt, phase: phase)
+                actions(t, status: status, phase: phase)
             }
         }
     }
 
-    private func statusInfo(_ t: Tournament, joined: Bool, attempt: Attempt,
+    private func statusInfo(_ t: Tournament, status: BracketStatus,
                             phase: TournamentPhase) -> (icon: String, title: String, subtitle: String) {
-        switch phase {
-        case .cancelled:
-            return ("xmark.circle", "This tournament was cancelled", "No scores will be recorded.")
-        case .ended:
-            if joined && attempt.isFinished {
-                return ("checkmark.circle",
-                        "You finished with \(attempt.correctCount(in: t.questions)) of \(t.questionCount) correct",
-                        "Your results are ready.")
-            }
-            return ("flag.checkered", "This tournament has finished", "\(t.participantCount) learners took part.")
-        case .live:
-            if joined { return ("play.circle", "The tournament is live", "Jump in and answer at your own pace.") }
-            return ("clock", "Already started", "Joining closed when the tournament began.")
-        default:
-            if joined {
-                return ("checkmark.circle", "You're on the list",
-                        "\(t.participantCount) of \(t.capacity) places filled · Entry is free")
-            }
-            if t.isFull { return ("person.2", "This tournament is full", "Check back for other tournaments.") }
-            return ("person.2", "Places are open",
+        if phase == .cancelled { return ("xmark.circle", "This tournament was cancelled", "No scores will be recorded.") }
+        switch status {
+        case .finished(let place):
+            return ("trophy", place == 1 ? "You won this tournament!" : "You finished \(ordinal(place))",
+                    "Out of \(t.bracketPlayerIDs.count) players. See the final standings.")
+        case .eliminated(let round, let place):
+            return ("flag", "Knocked out in \(t.roundName(round).lowercased())",
+                    "You're \(ordinal(place)) so far. Final places are set when the tournament ends.")
+        case .upcoming(let round, _), .playing(let round, _), .waitingForGroup(let round, _), .advanced(let round):
+            return ("play.circle", "You're in \(t.roundName(round).lowercased())", "Open the tournament to play your group.")
+        case .waitingForDraw:
+            if phase == .live { return ("shuffle", "Starting now", "The groups are being drawn. Head to the lobby.") }
+            return ("checkmark.circle", "You're on the list",
                     "\(t.participantCount) of \(t.capacity) places filled · Entry is free")
+        case .removed:
+            return ("person.crop.circle.badge.xmark", "You were removed", "The organiser took you off the list.")
+        case .notInDraw:
+            return ("clock", "You missed the draw", "Groups were drawn before you joined.")
+        case .notJoined:
+            if phase == .ended {
+                return ("flag.checkered", "This tournament has finished", "\(t.bracketPlayerIDs.count) learners took part.")
+            }
+            if t.hasStarted || phase == .live { return ("clock", "Already started", "Joining closed when the groups were drawn.") }
+            if t.isFull { return ("person.2", "This tournament is full", "Check back for other tournaments.") }
+            return ("person.2", "Places are open", "\(t.participantCount) of \(t.capacity) places filled · Entry is free")
         }
     }
 
     @ViewBuilder
-    private func actions(_ t: Tournament, joined: Bool, attempt: Attempt, phase: TournamentPhase) -> some View {
+    private func actions(_ t: Tournament, status: BracketStatus, phase: TournamentPhase) -> some View {
         if phase == .cancelled {
             EmptyView()
-        } else if phase == .ended {
-            if joined && attempt.isFinished {
-                primary("View results") { showPlay = true }
-            } else {
-                // Didn't take part, or didn't finish in time: the results are still public.
-                primary("See results") { showResults = true }
-            }
-        } else if !joined {
-            if phase == .live {
-                disabledBar("Joining closed")
-            } else if t.isFull {
-                disabledBar("Tournament full")
-            } else {
-                Button("Join tournament") {
-                    do { try store.join(t) } catch { errorMessage = error.localizedDescription }
-                }
-                .buttonStyle(BTButtonStyle())
-            }
-        } else if attempt.isFinished {
-            primary("View results") { showPlay = true }
         } else {
-            if t.questions.isEmpty {
-                disabledBar("Waiting for the organiser to add questions")
-            } else if phase == .lobbyOpen {
-                primary("Enter lobby") { showPlay = true }
-            } else if phase == .live {
-                primary(attempt.answers.isEmpty ? "Start playing" : "Continue playing") { showPlay = true }
-            } else {
-                disabledBar(t.lobbyOpensText)
+            switch status {
+            case .notJoined, .removed, .notInDraw:
+                if !t.hasStarted && (phase == .upcoming || phase == .lobbyOpen) {
+                    if case .removed = status {
+                        disabledBar("Removed by the organiser")
+                    } else if t.isFull {
+                        disabledBar("Tournament full")
+                    } else {
+                        Button("Join tournament") {
+                            do { try store.join(t) } catch { errorMessage = error.localizedDescription }
+                        }
+                        .buttonStyle(BTButtonStyle())
+                    }
+                } else if t.isComplete {
+                    primary("See results") { showResults = true }
+                } else if t.hasStarted {
+                    primary("Watch the bracket") { showBracket = true }
+                } else {
+                    disabledBar("Joining closed")
+                }
+            case .waitingForDraw:
+                if t.questions.isEmpty {
+                    disabledBar("Waiting for the organiser to add questions")
+                } else if phase == .lobbyOpen || phase == .live {
+                    primary("Enter lobby") { showPlay = true }
+                } else {
+                    disabledBar(t.lobbyOpensText)
+                }
+                Button("Leave tournament") { showLeaveConfirm = true }
+                    .btFont(size: 14, weight: .medium)
+                    .foregroundColor(.btTealText)
+                    .frame(maxWidth: .infinity)
+            case .playing(let round, _):
+                primary("Play \(t.roundName(round).lowercased())") { showPlay = true }
+                secondary("View bracket") { showBracket = true }
+            case .upcoming, .waitingForGroup, .advanced:
+                primary("Open tournament") { showPlay = true }
+                secondary("View bracket") { showBracket = true }
+            case .eliminated:
+                primary("See your result") { showPlay = true }
+                secondary("View bracket") { showBracket = true }
+            case .finished:
+                primary("View final standings") { showPlay = true }
+                secondary("Results and charts") { showResults = true }
             }
-
-            Button("Leave tournament") { showLeaveConfirm = true }
-                .btFont(size: 14, weight: .medium)
-                .foregroundColor(.btTealText)
-                .frame(maxWidth: .infinity)
         }
     }
 
@@ -240,69 +263,81 @@ struct TournamentDetailView: View {
     @ViewBuilder
     private func adminContent(_ t: Tournament) -> some View {
         let phase = t.currentPhase
+        let joined = store.joinedPlayerIDs(in: t).count
 
         heroCard {
             VStack(alignment: .leading, spacing: 8) {
                 BadgePill(text: t.phaseLabel.uppercased(), style: .mint)
                 Text(phase == .cancelled ? "This tournament was cancelled"
-                     : phase == .ended ? "\(t.participantCount) learner\(t.participantCount == 1 ? "" : "s") took part"
-                     : t.participantCount == 0 ? "Ready for the first learner"
-                     : "\(t.participantCount) of \(t.capacity) places filled")
+                     : t.hasStarted ? "\(t.bracketPlayerIDs.count) players in the bracket"
+                     : phase == .ended ? "Ended without starting"
+                     : joined == 0 ? "Ready for the first learner"
+                     : "\(joined) of \(t.capacity) places filled")
                     .btFont(size: 20, weight: .semibold)
                     .foregroundColor(.white)
                 Group {
                     Text(t.scheduleLine)
-                    Text("\(t.subject) · Levels \(t.minLevel)–\(t.maxLevel) · \(t.questionCount) questions")
+                    Text("\(t.formatLine) · \(t.questionsPerRound) questions a round · \(t.questionCount) in the pool")
                 }
                 .btFont(size: 12)
                 .foregroundColor(.white.opacity(0.75))
             }
         }
-        // Details (Feature 13): only before the tournament starts.
-        if phase == .upcoming || phase == .lobbyOpen {
-            Button { showEditDetails = true } label: {
-                linkRow(icon: "pencil", title: "Edit details",
-                        subtitle: "Title, description, start time, length and levels")
+
+        if phase != .cancelled {
+            hostControls(t)
+        }
+
+        if t.hasStarted {
+            Button { showBracket = true } label: {
+                linkRow(icon: "square.grid.3x3.topleft.filled", title: "Bracket",
+                        subtitle: "Every round, group and live score")
             }
             .buttonStyle(.plain)
         }
 
-        // Capacity
-        
-        CapacityEditor(tournament: t, isEnabled: phase != .ended && phase != .cancelled) { message in
-            errorMessage = message
+        NavigationLink {
+            TournamentPlayersView(tournamentID: t.id)
+        } label: {
+            linkRow(icon: "person.3", title: "Players · \(t.hasStarted ? t.bracketPlayerIDs.count : joined)",
+                    subtitle: t.hasStarted ? "Who's still in, who was knocked out" : "See who joined, remove someone")
         }
+        .buttonStyle(.plain)
 
-        // Questions
         NavigationLink {
             QuestionManagerView(tournamentID: t.id)
         } label: {
             linkRow(icon: "list.bullet.rectangle",
                     title: "Questions · \(t.questionCount)",
-                    subtitle: store.canEditQuestions(t) ? "Add, edit, delete or reorder"
+                    subtitle: store.canEditQuestions(t) ? "Add, import, edit or reorder · 5 question types"
                         : phase == .cancelled ? "Locked · the tournament was cancelled"
-                        : "Locked once the tournament starts")
+                        : "Locked · the tournament has ended")
         }
         .buttonStyle(.plain)
 
-        // Results
-        if phase == .ended {
-            NavigationLink {
-                ResultsDashboardView(tournamentID: t.id)
-            } label: {
-                linkRow(icon: "chart.bar", title: "Results and charts", subtitle: "See how learners did")
+        // Details and places (Feature 13): only before the groups are drawn.
+        if (phase == .upcoming || phase == .lobbyOpen) && !t.hasStarted {
+            Button { showEditDetails = true } label: {
+                linkRow(icon: "pencil", title: "Edit details",
+                        subtitle: "Title, start time, group size, questions per round")
             }
             .buttonStyle(.plain)
-        } else {
-            card {
-                Text(phase == .cancelled ? "No results: the tournament was cancelled."
-                                         : "Results and charts appear once the tournament ends.")
-                    .btFont(size: 13)
-                    .foregroundColor(.btMuted)
+
+            CapacityEditor(tournament: t, isEnabled: true) { message in
+                errorMessage = message
             }
         }
 
-        // Invite code
+        if t.isComplete || (t.hasStarted && phase != .cancelled) {
+            NavigationLink {
+                ResultsDashboardView(tournamentID: t.id)
+            } label: {
+                linkRow(icon: "chart.bar", title: t.isComplete ? "Results and charts" : "Standings so far",
+                        subtitle: "Podium, places and the hardest questions")
+            }
+            .buttonStyle(.plain)
+        }
+
         card(fill: .btMintFill) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Invite code · \(t.inviteCode)")
@@ -324,6 +359,78 @@ struct TournamentDetailView: View {
         }
     }
 
+    /// Start / end round / finish, with what's happening right now.
+    private func hostControls(_ t: Tournament) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            VStack(alignment: .leading, spacing: 12) {
+                Text("HOST CONTROLS")
+                    .btFont(size: 10, weight: .bold)
+                    .foregroundColor(.btTealText)
+
+                if t.isComplete {
+                    let top = store.standings(for: t).prefix(3)
+                    Text(top.first.map { "🏆 Champion: \($0.name)" } ?? "Finished")
+                        .btFont(size: 17, weight: .semibold)
+                        .foregroundColor(.btInk)
+                    ForEach(Array(top.dropFirst())) { s in
+                        Text("\(ordinal(s.rank)): \(s.name)")
+                            .btFont(size: 13)
+                            .foregroundColor(.btMuted)
+                    }
+                } else if !t.hasStarted {
+                    let joined = store.joinedPlayerIDs(in: t).count
+                    let rounds = t.roundsNeeded(for: joined)
+                    let needed = rounds * t.questionsPerRound
+                    Text(joined == 0 ? "No players yet"
+                         : "\(joined) player\(joined == 1 ? "" : "s") → \(rounds) round\(rounds == 1 ? "" : "s")")
+                        .btFont(size: 17, weight: .semibold)
+                        .foregroundColor(.btInk)
+                    Text(t.currentPhase == .ended ? "The start time passed without a draw."
+                         : "Groups are drawn at random and it starts by itself at \(t.startTimeText) while this app is open on an admin's phone.")
+                        .btFont(size: 12)
+                        .foregroundColor(.btMuted)
+                    if t.questionCount < needed {
+                        Label("Add \(needed - t.questionCount) more question\(needed - t.questionCount == 1 ? "" : "s") so every round gets fresh ones (\(needed) needed).",
+                              systemImage: "exclamationmark.triangle")
+                            .btFont(size: 12)
+                            .foregroundColor(.btWarmText)
+                    }
+                    Button("Start now · draw groups") {
+                        do { try store.startTournament(t) } catch { errorMessage = error.localizedDescription }
+                    }
+                    .buttonStyle(BTButtonStyle())
+                    .disabled(joined == 0 || t.questions.isEmpty || t.currentPhase == .ended)
+                    .opacity(joined == 0 || t.questions.isEmpty || t.currentPhase == .ended ? 0.5 : 1)
+                } else if let round = t.openRound {
+                    let finished = round.playerIDs.filter { store.score(of: $0, in: round, of: t).isFinished }.count
+                    Text("\(t.roundName(round)) · \(round.groups.count) group\(round.groups.count == 1 ? "" : "s")")
+                        .btFont(size: 17, weight: .semibold)
+                        .foregroundColor(.btInk)
+                    Text(now < round.startedAt
+                         ? "Starts in \(clockText(Int(round.startedAt.timeIntervalSince(now).rounded(.up))))"
+                         : "\(finished) of \(round.playerIDs.count) finished · closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now)))))")
+                        .btFont(size: 12)
+                        .monospacedDigit()
+                        .foregroundColor(.btMuted)
+                    Text("Rounds close by themselves when everyone has finished or time is up, then the winners are drawn into the next round.")
+                        .btFont(size: 11)
+                        .foregroundColor(.btMuted)
+                    Button(round.isFinal ? "End the final now" : "End round now · advance winners") {
+                        store.closeRound(t)
+                    }
+                    .buttonStyle(BTButtonStyle())
+                    .disabled(now < round.startedAt)
+                }
+
+                if t.hasStarted && !t.isComplete {
+                    Button("Finish tournament now") { showFinishConfirm = true }
+                        .buttonStyle(BTButtonStyle(kind: .secondary))
+                }
+            }
+            .btCard()
+        }
+    }
 
     // MARK: Helpers
 
@@ -360,6 +467,11 @@ struct TournamentDetailView: View {
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(BTButtonStyle())
+    }
+
+    private func secondary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(BTButtonStyle(kind: .secondary))
     }
 
     private func detailRow(_ icon: String, _ title: String, _ subtitle: String) -> some View {

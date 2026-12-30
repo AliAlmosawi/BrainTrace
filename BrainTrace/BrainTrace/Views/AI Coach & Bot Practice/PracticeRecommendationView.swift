@@ -4,6 +4,7 @@ struct PracticeRecommendationView: View {
     @ObservedObject var engine: AdaptiveDifficultyEngine
     @ObservedObject var progress: PracticeProgress
     var onStartPractice: () -> Void = {}
+    private let learning = LearningStore.shared
 
     private let levels: [Difficulty] = [.easy, .medium, .hard, .expert]
     private let letters = ["A", "B", "C", "D"]
@@ -13,6 +14,7 @@ struct PracticeRecommendationView: View {
             VStack(spacing: 16) {
                 header
                 levelCard
+                subjectsCard
                 performanceCard
                 recommendationCard
                 if let missed = progress.missed.last {
@@ -59,13 +61,48 @@ struct PracticeRecommendationView: View {
                 }
             }
 
-            Text("\(engine.streakNeeded) correct answers in a row raise your level. \(engine.streakNeeded) wrong answers in a row lower it. It never goes past your limits.")
+            SkillMeter(engine: engine)
+
+            Text("Before each question the app predicts your chance of getting it right. Beat the prediction and your skill rises; miss it and it eases off. A quick answer counts a little more, and an answer after hints counts a little less. It never goes past your limits.")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextMuted)
 
-            Text("Right now: \(min(engine.correctStreak, engine.streakNeeded)) correct, \(engine.wrongStreak) wrong in a row")
+            Text("Your chance at \(engine.current.title) right now: \(Int((engine.chance(at: engine.current) * 100).rounded()))%")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextDark)
+        }
+        .practiceCard()
+    }
+
+    // MARK: - Skill in every subject
+    private var subjectsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your skill by subject")
+                .font(.headline)
+                .foregroundStyle(Color.btPrimary)
+            ForEach(QuizSubject.allCases) { subject in
+                let skill = learning.skill(for: subject)
+                let level = skill.map { AdaptiveDifficultyEngine.level(for: $0.rating, floor: engine.floor, ceiling: engine.ceiling) }
+                HStack {
+                    Text(subject.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.btTextDark)
+                    Spacer()
+                    if let skill, let level {
+                        Text("\(Int(skill.rating.rounded())) · \(level.title)")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.btPrimary)
+                    } else {
+                        Text("Not practised yet")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.btTextMuted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Text("Each subject has its own score, saved to your account, so practice starts where you left off.")
+                .font(.caption)
+                .foregroundStyle(Color.btTextMuted)
         }
         .practiceCard()
     }

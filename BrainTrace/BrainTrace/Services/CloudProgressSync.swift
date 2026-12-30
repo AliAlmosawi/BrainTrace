@@ -11,7 +11,8 @@
 //  The phone copy (PlayerStore) still works offline. Whenever the cloud copy
 //  arrives or changes, the two are merged:
 //    • matches: every match from both copies, once each (matched by id)
-//    • profile settings, badge showcase, quizzes (Feature 12) and friends (Feature 11):
+//    • profile settings, badge showcase, quizzes (Feature 12), friends (Feature 11)
+//      and practice skill scores (Feature 7):
 //      whichever list was changed most recently
 //  Firestore rule needed:
 //    match /progress/{uid} { allow read, write: if request.auth != null && request.auth.uid == uid; }
@@ -35,6 +36,9 @@ struct CloudProgress: Codable, Equatable {
     /// Feature 11: the player's friends.
     var friends: [Friend]? = nil
     var friendsSavedAt: Date? = nil
+    /// Feature 7: skill scores and practice question memory.
+    var learning: LearningProfile? = nil
+    var learningSavedAt: Date? = nil
 
     /// Combines two copies without losing anything (see the top of the file).
     static func merge(_ a: CloudProgress, _ b: CloudProgress) -> CloudProgress {
@@ -51,6 +55,7 @@ struct CloudProgress: Codable, Equatable {
         let showcaseSource = isNewer(b.showcaseSavedAt, than: a.showcaseSavedAt) ? b : a
         let quizSource = isNewer(b.quizzesSavedAt, than: a.quizzesSavedAt) ? b : a
         let friendSource = isNewer(b.friendsSavedAt, than: a.friendsSavedAt) ? b : a
+        let learningSource = isNewer(b.learningSavedAt, than: a.learningSavedAt) ? b : a
 
         return CloudProgress(settings: settingsSource.settings,
                              settingsSavedAt: settingsSource.settingsSavedAt,
@@ -60,7 +65,9 @@ struct CloudProgress: Codable, Equatable {
                              quizzes: quizSource.quizzes ?? a.quizzes ?? b.quizzes,
                              quizzesSavedAt: quizSource.quizzesSavedAt,
                              friends: friendSource.friends ?? a.friends ?? b.friends,
-                             friendsSavedAt: friendSource.friendsSavedAt)
+                             friendsSavedAt: friendSource.friendsSavedAt,
+                             learning: learningSource.learning ?? a.learning ?? b.learning,
+                             learningSavedAt: learningSource.learningSavedAt)
     }
 
     /// Oldest first, in the same order on every phone.

@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import Combine
 import Charts
 
 
@@ -39,17 +38,23 @@ struct ResultsDashboardView: View {
                             .padding(.top, 8)
 
                             if results.learnerCount == 0 {
-                                Text("No one has finished this tournament yet.")
+                                Text(t.hasStarted ? "No one has played yet." : "The groups haven't been drawn yet.")
                                     .btFont(size: 14)
                                     .foregroundColor(.btMuted)
                                     .btCard()
                             } else {
-                                statRow(results)
-                                standingsCard(results)
-                                scoreChart(results)
+                                if !t.isComplete {
+                                    Text("Still being played: these are the standings so far.")
+                                        .btFont(size: 12)
+                                        .foregroundColor(.btWarmText)
+                                        .btCard(fill: .btLavenderFill)
+                                }
+                                PodiumView(standings: results.standings)
+                                statRow(t, results)
+                                StandingsList(standings: results.standings)
                                 accuracyChart(results)
 
-                                Text("Based on every account that finished this tournament.")
+                                Text("Everyone in the draw. Players knocked out later place higher; within a round, by their place in their group.")
                                     .btFont(size: 11)
                                     .foregroundColor(.btMuted)
                             }
@@ -66,42 +71,15 @@ struct ResultsDashboardView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    /// A3: the full standings, winner first.
-    private func standingsCard(_ results: TournamentResults) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Standings")
-                .btFont(size: 16, weight: .medium)
-                .foregroundColor(.btInk)
-            ForEach(results.standings) { standing in
-                HStack(spacing: 12) {
-                    Image(systemName: standing.rank == 1 ? "trophy.fill" : "\(min(standing.rank, 50)).circle")
-                        .foregroundColor(standing.rank == 1 ? .btWarm : .btMuted)
-                        .frame(width: 24)
-                        .accessibilityLabel("Place \(standing.rank)")
-                    Text(standing.name)
-                        .btFont(size: 14, weight: standing.isYou ? .semibold : .regular)
-                        .foregroundColor(.btInk)
-                    Spacer()
-                    Text("\(standing.correct)/\(results.totalQuestions) · \(standing.points.formatted())")
-                        .btFont(size: 13).monospacedDigit()
-                        .foregroundColor(.btMuted)
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .btCard()
-    }
-
-    private func statRow(_ results: TournamentResults) -> some View {
-        let hardest = results.accuracyPerQuestion.enumerated().min { $0.element < $1.element }
+    private func statRow(_ t: Tournament, _ results: TournamentResults) -> some View {
+        let hardest = results.accuracyPerQuestion.min { $0.value < $1.value }
 
         return HStack(spacing: 12) {
-            statCard(value: "\(results.learnerCount)", caption: "Learners")
-            statCard(value: String(format: "%.1f / %d", results.averageCorrect, results.totalQuestions),
-                     caption: "Average score")
+            statCard(value: "\(results.learnerCount)", caption: "Players")
+            statCard(value: "\(t.rounds.count)", caption: t.rounds.count == 1 ? "Round" : "Rounds")
             if let hardest {
-                statCard(value: "Q\(hardest.offset + 1)",
-                         caption: "Hardest · \(Int((hardest.element * 100).rounded()))% correct")
+                statCard(value: hardest.label,
+                         caption: "Hardest · \(Int((hardest.value * 100).rounded()))% correct")
             }
         }
     }
@@ -120,26 +98,6 @@ struct ResultsDashboardView: View {
         .btCard()
     }
 
-    private func scoreChart(_ results: TournamentResults) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("How scores were spread")
-                .btFont(size: 16, weight: .semibold)
-                .foregroundColor(.btInk)
-
-            Chart(results.scoreBuckets) { bucket in
-                BarMark(
-                    x: .value("Correct answers", String(bucket.correct)),
-                    y: .value("Learners", bucket.learners)
-                )
-                .foregroundStyle(Color.btButtonGreen)
-            }
-            .chartXAxisLabel("Correct answers")
-            .chartYAxisLabel("Learners")
-            .frame(height: 200)
-        }
-        .btCard()
-    }
-
     private func accuracyChart(_ results: TournamentResults) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Accuracy per question")
@@ -149,8 +107,8 @@ struct ResultsDashboardView: View {
             Chart {
                 ForEach(Array(results.accuracyPerQuestion.enumerated()), id: \.offset) { item in
                     BarMark(
-                        x: .value("Question", "Q\(item.offset + 1)"),
-                        y: .value("% correct", item.element * 100)
+                        x: .value("Question", item.element.label),
+                        y: .value("% correct", item.element.value * 100)
                     )
                     .foregroundStyle(Color.btButtonGreen)
                 }

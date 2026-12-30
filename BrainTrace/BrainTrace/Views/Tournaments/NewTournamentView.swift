@@ -27,7 +27,9 @@ struct NewTournamentView: View {
     @State private var secondsPerQuestion = 30
     @State private var capacity = 50
     @State private var startsAt = Calendar.current.date(byAdding: .hour, value: 1, to: Date()) ?? Date()
-    @State private var durationMinutes = 15
+    @State private var durationMinutes = 30
+    @State private var groupSize = 4
+    @State private var questionsPerRound = 5
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canCreate: Bool { !trimmedTitle.isEmpty && startsAt > Date() }
@@ -47,6 +49,21 @@ struct NewTournamentView: View {
                 }
                 .listRowBackground(Color.btSurface)
 
+                Section {
+                    Picker("Players per group", selection: $groupSize) {
+                        Text("1 v 1").tag(2)
+                        Text("3").tag(3)
+                        Text("4").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    Stepper("\(questionsPerRound) questions per round", value: $questionsPerRound, in: 1...15)
+                } header: {
+                    Text("Format · knockout")
+                } footer: {
+                    Text("Players are drawn at random into \(groupSize == 2 ? "1-on-1 duels" : "groups of \(groupSize)"). The best score in each group goes through; rounds repeat until the final decides 1st, 2nd and 3rd.")
+                }
+                .listRowBackground(Color.btSurface)
+
                 Section("Difficulty") {
                     Stepper("Lowest level: \(minLevel)", value: $minLevel, in: 1...maxLevel)
                     Stepper("Highest level: \(maxLevel)", value: $maxLevel, in: minLevel...4)   // the game has levels 1–4
@@ -57,13 +74,13 @@ struct NewTournamentView: View {
 
                 Section("Schedule") {
                     DatePicker("Starts", selection: $startsAt, in: Date()...)
-                    Stepper("Lasts \(durationMinutes) minutes", value: $durationMinutes, in: 5...180, step: 5)
+                    Stepper("Window: \(durationMinutes) minutes", value: $durationMinutes, in: 5...180, step: 5)
                     Stepper("\(capacity) places", value: $capacity, in: 1...100_000, step: 10)
                 }
                 .listRowBackground(Color.btSurface)
 
                 Section {
-                    Text("You'll add the questions on the next screen. Players can join straight away; the lobby opens 5 minutes before the start.")
+                    Text("Add questions from the tournament page (write your own or import from the bank). Players can join straight away; the lobby opens 5 minutes before the start. If the groups haven't been drawn by the end of the window, the tournament closes.")
                         .font(.footnote)
                         .foregroundStyle(Color.btMuted)
                 }
@@ -99,7 +116,9 @@ struct NewTournamentView: View {
             participantCount: 0,
             startsAt: startsAt,
             durationMinutes: durationMinutes,
-            inviteCode: Self.makeInviteCode()
+            inviteCode: Self.makeInviteCode(),
+            groupSize: groupSize,
+            questionsPerRound: questionsPerRound
         )
         store.add(tournament)
         dismiss()

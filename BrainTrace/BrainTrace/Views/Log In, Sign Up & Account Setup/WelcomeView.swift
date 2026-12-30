@@ -19,19 +19,15 @@ struct WelcomeView: View {
 
             VStack(spacing: 0) {
 
-                // Top bar: logo, app name, "Log in" shortcut
-                HStack {
+                // Top bar: logo and app name (Log in is at the bottom)
+                HStack(spacing: 8) {
                     Image(systemName: "brain.head.profile")
                         .foregroundStyle(Color.btPrimary)
-                    Spacer()
                     Text("Brain Trace")
                         .font(.headline)
                         .foregroundStyle(Color.btInk)
-                    Spacer()
-                    Button("Log in") { showLogin = true }
-                        .foregroundStyle(Color.btPrimary)
-                        .font(.subheadline.weight(.semibold))
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal)
                 .padding(.vertical, 12)
 

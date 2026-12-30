@@ -125,6 +125,97 @@ struct PracticeProgressBar: View {
     }
 }
 
+// MARK: - Skill meter (Feature 7)
+
+/// The player's skill score in the current subject: a 0–100 bar split into the
+/// four level bands, with the levels outside the player's limits faded.
+struct SkillMeter: View {
+    @ObservedObject var engine: AdaptiveDifficultyEngine
+    var compact = false
+
+    private let levels: [Difficulty] = [.easy, .medium, .hard, .expert]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("\(engine.subject.rawValue) skill")
+                    .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                Spacer()
+                Text("\(Int(engine.rating.rounded())) · \(engine.current.title)")
+                    .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btPrimary)
+                    .contentTransition(.numericText())
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 2) {
+                        ForEach(levels, id: \.rawValue) { level in
+                            Rectangle()
+                                .fill(Color.btTextMuted.opacity(inRange(level) ? 0.18 : 0.06))
+                        }
+                    }
+                    .clipShape(Capsule())
+                    Capsule()
+                        .fill(Color.btPrimary)
+                        .frame(width: geo.size.width * min(max(engine.rating / 100, 0.02), 1))
+                }
+            }
+            .frame(height: 8)
+            .animation(.easeOut(duration: 0.4), value: engine.rating)
+            if !compact {
+                HStack {
+                    ForEach(levels, id: \.rawValue) { level in
+                        Text(level.title)
+                            .font(.caption2)
+                            .foregroundStyle(level == engine.current ? Color.btPrimary : Color.btTextMuted)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(engine.subject.rawValue) skill")
+        .accessibilityValue("\(Int(engine.rating.rounded())) out of 100, \(engine.current.title) level")
+    }
+
+    private func inRange(_ level: Difficulty) -> Bool {
+        level >= engine.floor && level <= engine.ceiling
+    }
+}
+
+/// "Level up → Hard!" or "Easing off → Medium", shown after an answer moves the level.
+struct LevelChangeBanner: View {
+    let change: LevelChange
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isUp ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                .font(.title3)
+                .foregroundStyle(isUp ? Color.btPrimary : Color.bpLavenderText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isUp ? "Level up → \(level.title)!" : "Easing off → \(level.title)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btTextDark)
+                Text(isUp ? "You beat the prediction, so the next questions get harder."
+                          : "The next questions are a little easier while you build up.")
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+            }
+            Spacer(minLength: 0)
+        }
+        .practiceCard(isUp ? Color.btMint : Color.bpLavender, radius: 16)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var isUp: Bool { if case .up = change { return true } else { return false } }
+    private var level: Difficulty {
+        switch change {
+        case .up(let level), .down(let level): return level
+        }
+    }
+}
+
 // MARK: - Answer option card
 struct PracticeOptionCard: View {
     enum Look { case normal, selected, correct, wrong }

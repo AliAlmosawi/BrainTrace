@@ -45,6 +45,8 @@ struct ForgotPasswordView: View {
                                 .textContentType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .submitLabel(.send)
+                                .onSubmit { if !isLoading { sendLink() } }   // Return → send
                                 .btTextFieldStyle()
                             if let errorMessage {
                                 Text(errorMessage)

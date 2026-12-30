@@ -4,19 +4,223 @@
 //
 //  Created by BP-36-201-08 on 04/12/2026.
 //
+//  Knockout format (Dec 2026): players are drawn at random into groups of 2, 3 or 4
+//  (the admin picks). Everyone in a group answers the same questions; the best score
+//  in each group goes through to the next round. Rounds repeat until one final group
+//  decides 1st, 2nd, 3rd… Players knocked out earlier are placed by the round they
+//  reached, then by how they did in it.
+//
+//  Questions can be multiple choice, true/false, fill in the blank, pick all that
+//  apply, or put in order.
+//
 
 import Foundation
+
+// MARK: - Question types
+
+enum QuestionKind: String, Codable, CaseIterable, Identifiable {
+    case multipleChoice, trueFalse, fillBlank, multiSelect, ordering
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .multipleChoice: "Multiple choice"
+        case .trueFalse: "True or false"
+        case .fillBlank: "Fill in the blank"
+        case .multiSelect: "Pick all that apply"
+        case .ordering: "Put in order"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .multipleChoice: "Choice"
+        case .trueFalse: "True/False"
+        case .fillBlank: "Blank"
+        case .multiSelect: "Pick all"
+        case .ordering: "Order"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .multipleChoice: "list.bullet.circle"
+        case .trueFalse: "checkmark.circle.badge.xmark"
+        case .fillBlank: "character.cursor.ibeam"
+        case .multiSelect: "checklist"
+        case .ordering: "arrow.up.arrow.down.circle"
+        }
+    }
+
+    /// Shown to the player above the answers.
+    var instruction: String {
+        switch self {
+        case .multipleChoice: "Pick one answer."
+        case .trueFalse: "Is this statement true or false?"
+        case .fillBlank: "Type the missing word or number."
+        case .multiSelect: "Select every correct answer."
+        case .ordering: "Use the arrows to put these in the right order."
+        }
+    }
+}
+
 // MARK: - Questions
 
 struct TournamentQuestion: Identifiable, Codable, Hashable {
     var id = UUID()
+    var kind: QuestionKind = .multipleChoice
     var text = ""
+    /// Multiple choice / pick all: the choices. True or false: ["True", "False"].
+    /// Put in order: the items in the *correct* order (players see them shuffled).
     var options = ["", "", ""]
-    var correctIndex = 0
+    var correctIndex = 0                  // multiple choice, true or false
+    var correctIndices: [Int] = []        // pick all that apply
+    var acceptedAnswers: [String] = []    // fill in the blank
     var explanationTitle = ""     // shown after answering: why the answer is right
     var explanation = ""
     var tipTitle = ""             // shown after answering: why the others are wrong
     var tip = ""
+
+    static let blank = "___"
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, text, options, correctIndex, correctIndices, acceptedAnswers
+        case explanationTitle, explanation, tipTitle, tip
+    }
+}
+
+extension TournamentQuestion {
+    /// Questions saved before the new types existed are read as multiple choice.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decodeIfPresent(QuestionKind.self, forKey: .kind) ?? .multipleChoice
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+        correctIndex = try c.decodeIfPresent(Int.self, forKey: .correctIndex) ?? 0
+        correctIndices = try c.decodeIfPresent([Int].self, forKey: .correctIndices) ?? []
+        acceptedAnswers = try c.decodeIfPresent([String].self, forKey: .acceptedAnswers) ?? []
+        explanationTitle = try c.decodeIfPresent(String.self, forKey: .explanationTitle) ?? ""
+        explanation = try c.decodeIfPresent(String.self, forKey: .explanation) ?? ""
+        tipTitle = try c.decodeIfPresent(String.self, forKey: .tipTitle) ?? ""
+        tip = try c.decodeIfPresent(String.self, forKey: .tip) ?? ""
+    }
+
+    /// Ready-made starting point for each type in the editor.
+    static func template(_ kind: QuestionKind) -> TournamentQuestion {
+        switch kind {
+        case .multipleChoice: TournamentQuestion(kind: kind, options: ["", "", "", ""])
+        case .trueFalse: TournamentQuestion(kind: kind, options: ["True", "False"])
+        case .fillBlank: TournamentQuestion(kind: kind, options: [], acceptedAnswers: [""])
+        case .multiSelect: TournamentQuestion(kind: kind, options: ["", "", "", ""], correctIndices: [])
+        case .ordering: TournamentQuestion(kind: kind, options: ["", "", ""])
+        }
+    }
+
+    /// Checks one player's answer.
+    func isCorrect(_ response: QuestionResponse?) -> Bool {
+        guard let response else { return false }
+        switch kind {
+        case .multipleChoice, .trueFalse:
+            return response.choice == correctIndex
+        case .multiSelect:
+            guard let choices = response.choices, !choices.isEmpty else { return false }
+            return Set(choices) == Set(correctIndices)
+        case .fillBlank:
+            guard let typed = response.text else { return false }
+            let answer = Self.normalized(typed)
+            return !answer.isEmpty && acceptedAnswers.map { Self.normalized($0) }.contains(answer)
+        case .ordering:
+            return response.order == Array(options.indices)
+        }
+    }
+
+    /// "  The Nile. " → "the nile", so small typing differences don't cost the point.
+    static func normalized(_ text: String) -> String {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let kept = folded.unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || $0 == " " || $0 == "." || $0 == "-"
+        }
+        return String(String.UnicodeScalarView(kept))
+            .split(separator: " ").joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+    }
+
+    /// One line describing the right answer (lists, feedback, admin rows).
+    var answerSummary: String {
+        switch kind {
+        case .multipleChoice, .trueFalse:
+            return options.indices.contains(correctIndex) ? options[correctIndex] : "?"
+        case .multiSelect:
+            return correctIndices.sorted().compactMap { options.indices.contains($0) ? options[$0] : nil }
+                .joined(separator: ", ")
+        case .fillBlank:
+            return acceptedAnswers.filter { !$0.isEmpty }.joined(separator: " / ")
+        case .ordering:
+            return options.joined(separator: " → ")
+        }
+    }
+
+    /// The order players first see "Put in order" items in: shuffled the same way on
+    /// every phone, and never already correct.
+    var shuffledOrder: [Int] {
+        let indices = Array(options.indices)
+        guard indices.count > 1 else { return indices }
+        var shuffled = indices.sorted { Self.stableHash("\(id)-\($0)") < Self.stableHash("\(id)-\($1)") }
+        if shuffled == indices { shuffled.append(shuffled.removeFirst()) }
+        return shuffled
+    }
+
+    /// FNV-1a: the same on every device (Swift's `hashValue` changes per launch).
+    static func stableHash(_ string: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return hash
+    }
+}
+
+/// What a player answered. All empty = time ran out.
+struct QuestionResponse: Codable, Hashable {
+    var choice: Int?
+    var choices: [Int]?
+    var text: String?
+    var order: [Int]?
+    var answeredAt = Date()
+
+    var isEmpty: Bool { choice == nil && (choices ?? []).isEmpty && (text ?? "").isEmpty && order == nil }
+}
+
+// MARK: - Rounds and groups
+
+struct MatchGroup: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var playerIDs: [String]
+    /// Best first. Saved by the host when the round closes.
+    var ranking: [String]?
+
+    var winnerID: String? { ranking?.first ?? (playerIDs.count == 1 ? playerIDs.first : nil) }
+    var isBye: Bool { playerIDs.count == 1 }
+}
+
+struct TournamentRound: Identifiable, Codable, Hashable {
+    var number: Int                  // 1, 2, 3…
+    var questionIDs: [UUID]
+    var groups: [MatchGroup]
+    var startedAt: Date              // can be a few seconds ahead: a short break between rounds
+    var closesAt: Date
+    var isClosed = false
+
+    var id: Int { number }
+    var isFinal: Bool { groups.count == 1 }
+    var playerIDs: [String] { groups.flatMap(\.playerIDs) }
+
+    func group(of playerID: String) -> MatchGroup? {
+        groups.first { $0.playerIDs.contains(playerID) }
+    }
 }
 
 // MARK: - Tournament
@@ -42,6 +246,109 @@ struct Tournament: Identifiable, Codable {
     var inviteCode: String
     var isCancelled = false
     var questions: [TournamentQuestion] = []
+
+    // Knockout format
+    var groupSize = 4                       // 2, 3 or 4 players per group
+    var questionsPerRound = 5
+    var rounds: [TournamentRound] = []
+    var isComplete = false                  // the final group has been decided
+    var removedPlayerIDs: [String] = []     // taken off the list by the admin before the start
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, summary, sdg, topic, subject, minLevel, maxLevel, secondsPerQuestion
+        case capacity, participantCount, startsAt, durationMinutes, inviteCode, isCancelled, questions
+        case groupSize, questionsPerRound, rounds, isComplete, removedPlayerIDs
+    }
+}
+
+extension Tournament {
+    /// Tournaments saved before the knockout format get its defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        sdg = try c.decodeIfPresent(String.self, forKey: .sdg) ?? ""
+        topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
+        subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? "Logic"
+        minLevel = try c.decodeIfPresent(Int.self, forKey: .minLevel) ?? 1
+        maxLevel = try c.decodeIfPresent(Int.self, forKey: .maxLevel) ?? 4
+        secondsPerQuestion = try c.decodeIfPresent(Int.self, forKey: .secondsPerQuestion) ?? 30
+        capacity = try c.decodeIfPresent(Int.self, forKey: .capacity) ?? 50
+        participantCount = try c.decodeIfPresent(Int.self, forKey: .participantCount) ?? 0
+        startsAt = try c.decode(Date.self, forKey: .startsAt)
+        durationMinutes = try c.decodeIfPresent(Int.self, forKey: .durationMinutes) ?? 30
+        inviteCode = try c.decodeIfPresent(String.self, forKey: .inviteCode) ?? ""
+        isCancelled = try c.decodeIfPresent(Bool.self, forKey: .isCancelled) ?? false
+        questions = try c.decodeIfPresent([TournamentQuestion].self, forKey: .questions) ?? []
+        groupSize = try c.decodeIfPresent(Int.self, forKey: .groupSize) ?? 4
+        questionsPerRound = try c.decodeIfPresent(Int.self, forKey: .questionsPerRound) ?? 5
+        rounds = try c.decodeIfPresent([TournamentRound].self, forKey: .rounds) ?? []
+        isComplete = try c.decodeIfPresent(Bool.self, forKey: .isComplete) ?? false
+        removedPlayerIDs = try c.decodeIfPresent([String].self, forKey: .removedPlayerIDs) ?? []
+    }
+}
+
+// MARK: - Bracket helpers
+
+extension Tournament {
+    var hasStarted: Bool { !rounds.isEmpty }
+    var currentRound: TournamentRound? { rounds.last }
+    var openRound: TournamentRound? { rounds.last.flatMap { $0.isClosed ? nil : $0 } }
+
+    /// Everyone who was in the draw.
+    var bracketPlayerIDs: [String] { rounds.first?.playerIDs ?? [] }
+
+    var championID: String? { isComplete ? rounds.last?.groups.first?.winnerID : nil }
+
+    func questions(in round: TournamentRound) -> [TournamentQuestion] {
+        round.questionIDs.compactMap { id in questions.first { $0.id == id } }
+    }
+
+    /// Questions already played in a round can't be edited or deleted.
+    func isUsed(_ question: TournamentQuestion) -> Bool {
+        rounds.contains { $0.questionIDs.contains(question.id) }
+    }
+
+    /// "Final", "Semi-final" or "Round 2".
+    func roundName(_ round: TournamentRound) -> String {
+        if round.isFinal { return "Final" }
+        let next = (round.groups.count + groupSize - 1) / groupSize
+        if next == 1 { return "Semi-final" }
+        return "Round \(round.number)"
+    }
+
+    /// How many rounds a bracket of `players` needs with this group size.
+    func roundsNeeded(for players: Int) -> Int {
+        guard players > 1 else { return players == 1 ? 1 : 0 }
+        var remaining = players, rounds = 0
+        while remaining > 1 {
+            remaining = (remaining + groupSize - 1) / groupSize
+            rounds += 1
+        }
+        return rounds
+    }
+
+    /// Time to answer a round, plus a little for reading the feedback.
+    var roundSeconds: Int { questionsPerRound * (secondsPerQuestion + 8) + 20 }
+
+    var formatLine: String {
+        groupSize == 2 ? "1-on-1 duels · winner advances" : "Groups of \(groupSize) · top player advances"
+    }
+}
+
+/// Random draw: shuffles the players into groups that differ in size by at most one.
+/// A group of one is a bye (that player goes straight through).
+enum BracketDraw {
+    static func groups(for playerIDs: [String], size: Int) -> [MatchGroup] {
+        guard !playerIDs.isEmpty else { return [] }
+        let size = min(4, max(2, size))
+        let shuffled = playerIDs.shuffled()
+        let count = (shuffled.count + size - 1) / size
+        var buckets = Array(repeating: [String](), count: max(1, count))
+        for (i, id) in shuffled.enumerated() { buckets[i % buckets.count].append(id) }
+        return buckets.map { MatchGroup(playerIDs: $0) }
+    }
 }
 
 // MARK: - Time and display helpers
@@ -53,10 +360,13 @@ extension Tournament {
     var lobbyOpensAt: Date { startsAt.addingTimeInterval(-300) }
     var currentPhase: TournamentPhase { phase(at: Date()) }
 
-    /// The phase is worked out from the clock, so nothing has to be updated by hand.
+    /// Before the draw the phase follows the clock. Once the host draws round 1 the
+    /// tournament is live until the final is decided.
     func phase(at now: Date) -> TournamentPhase {
         if isCancelled { return .cancelled }
-        if now >= endsAt { return .ended }
+        if isComplete { return .ended }
+        if hasStarted { return .live }
+        if now >= endsAt { return .ended }      // never started
         if now >= startsAt { return .live }
         if now >= lobbyOpensAt { return .lobbyOpen }
         return .upcoming
@@ -66,7 +376,7 @@ extension Tournament {
         switch currentPhase {
         case .upcoming: "Upcoming"
         case .lobbyOpen: "Lobby open"
-        case .live: "Live"
+        case .live: hasStarted ? "Live · \(currentRound.map(roundName) ?? "")" : "Starting"
         case .ended: "Ended"
         case .cancelled: "Cancelled"
         }
@@ -88,7 +398,7 @@ extension Tournament {
     }
 
     var details: String {
-        joined([sdg, topic, "\(participantCount) joined", "Free"])
+        joined([sdg, topic, "\(participantCount) joined", groupSize == 2 ? "Duels" : "Groups of \(groupSize)"])
     }
 
     var featuredSummary: String { joined([sdg, summary]) }
@@ -99,7 +409,7 @@ extension Tournament {
     }
 
     var featuredDetails: String {
-        "\(participantCount) learners · \(questionCount) questions · Levels \(minLevel)–\(maxLevel)"
+        "\(participantCount) learners · \(groupSize == 2 ? "1-on-1 knockout" : "Groups of \(groupSize)") · Levels \(minLevel)–\(maxLevel)"
     }
 
     var scheduleLine: String {
@@ -121,16 +431,29 @@ extension Tournament {
 
 // MARK: - Player progress, notices and results
 
+/// Legacy (before rounds): kept so older saved data still loads.
 struct Attempt: Codable {
-    var answers: [UUID: Int] = [:]   // question id -> chosen option (-1 = time ran out)
+    var answers: [UUID: Int] = [:]
     var currentIndex = 0
     var isFinished = false
-    /// When each question was first shown, so leaving and coming back doesn't reset its timer.
     var questionStartedAt: [UUID: Date]? = nil
+}
 
-    func correctCount(in questions: [TournamentQuestion]) -> Int {
-        questions.filter { answers[$0.id] == $0.correctIndex }.count
-    }
+/// One player's play in one round.
+struct RoundPlay: Codable {
+    var responses: [UUID: QuestionResponse] = [:]
+    /// When each question was first shown, so leaving and coming back doesn't reset its timer.
+    var startedAt: [UUID: Date] = [:]
+    var currentIndex = 0
+    var isFinished = false
+}
+
+/// How a player did in one round. Ranks by correct answers, then speed.
+struct RoundScore {
+    var correct = 0
+    var answered = 0
+    var seconds = 0.0
+    var isFinished = false
 }
 
 struct TournamentNotice: Identifiable, Codable {
@@ -141,67 +464,40 @@ struct TournamentNotice: Identifiable, Codable {
     var seen = false
 }
 
+/// A player's final (or current) place in the tournament.
 struct Standing: Identifiable {
-    let id = UUID()
+    let playerID: String
     let name: String
-    let correct: Int
-    let rank: Int
+    let correct: Int          // across every round played
+    let answered: Int
+    let rank: Int             // 1st, 2nd, 3rd… no shared places
+    let roundReached: Int
+    let isStillIn: Bool
     let isYou: Bool
+    var id: String { playerID }
     var points: Int { correct * 100 }
-}
-
-struct ScoreBucket: Identifiable {
-    let correct: Int
-    let learners: Int
-    var id: Int { correct }
 }
 
 struct TournamentResults {
     var standings: [Standing] = []            // best first
-    var totalQuestions = 0
-    var accuracyPerQuestion: [Double] = []    // 0...1, one value per question
-    var scoreBuckets: [ScoreBucket] = []
-    var averageCorrect = 0.0
-
+    var accuracyPerQuestion: [(label: String, value: Double)] = []   // 0...1
     var learnerCount: Int { standings.count }
     var you: Standing? { standings.first { $0.isYou } }
+    var averageCorrect: Double {
+        standings.isEmpty ? 0 : Double(standings.map(\.correct).reduce(0, +)) / Double(standings.count)
+    }
 }
 
-// MARK: - Building results from real answers
-
-extension TournamentResults {
-    /// Standings and chart data from the learners who actually finished.
-    /// Integration: replaces the simulated learners in DemoMode.swift.
-    static func build(for tournament: Tournament,
-                      learners: [(name: String, attempt: Attempt, isYou: Bool)]) -> TournamentResults {
-        let questions = tournament.questions
-        let total = questions.count
-        guard total > 0, !learners.isEmpty else { return TournamentResults(totalQuestions: total) }
-
-        let flags = learners.map { learner in questions.map { learner.attempt.answers[$0.id] == $0.correctIndex } }
-        let corrects = flags.map { $0.filter { $0 }.count }
-
-        let standings: [Standing] = learners.enumerated().map { index, learner in
-            let correct = corrects[index]
-            let rank = 1 + corrects.filter { $0 > correct }.count   // ties share a place
-            return Standing(name: learner.name, correct: correct, rank: rank, isYou: learner.isYou)
-        }
-        .sorted { ($0.rank, $0.name) < ($1.rank, $1.name) }
-
-        let accuracy: [Double] = (0..<total).map { q in
-            Double(flags.filter { $0[q] }.count) / Double(learners.count)
-        }
-
-        let buckets = (0...total).map { c in
-            ScoreBucket(correct: c, learners: corrects.filter { $0 == c }.count)
-        }
-
-        return TournamentResults(standings: standings,
-                                 totalQuestions: total,
-                                 accuracyPerQuestion: accuracy,
-                                 scoreBuckets: buckets,
-                                 averageCorrect: Double(corrects.reduce(0, +)) / Double(corrects.count))
+/// "1st", "2nd", "3rd", "4th"…
+func ordinal(_ n: Int) -> String {
+    let suffix: String
+    switch (n % 10, n % 100) {
+    case (1, let t) where t != 11: suffix = "st"
+    case (2, let t) where t != 12: suffix = "nd"
+    case (3, let t) where t != 13: suffix = "rd"
+    default: suffix = "th"
     }
+    return "\(n)\(suffix)"
 }
 
 extension Tournament {

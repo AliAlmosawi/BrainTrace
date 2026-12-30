@@ -15,8 +15,12 @@ struct BotPracticeView: View {
         let text: String
     }
 
-    private let totalQuestions = 3
+    /// Feature 7: 5 questions give the skill score room to move within a round.
+    private let totalQuestions = 5
+    /// At most this many missed questions come back in one round, so new ones still appear.
+    private let maxReviewsPerRound = 2
     private let letters = ["A", "B", "C", "D"]
+    private let learning = LearningStore.shared
 
     @Environment(\.dismiss) private var dismiss
 
@@ -28,6 +32,13 @@ struct BotPracticeView: View {
     @State private var guided: Bool
     @State private var index = 0
     @State private var question: Question
+    /// The question's key in the shared pool (Feature 14), used for its memory (Feature 7).
+    @State private var questionKey = ""
+    /// true when this question is a missed one coming back for review.
+    @State private var isReview = false
+    @State private var reviewsThisRun = 0
+    /// When the question appeared, to tell a quick answer from a slow one.
+    @State private var questionShownAt = Date()
     @State private var usedTexts: Set<String> = []   // questions already asked this run
     @State private var subject: QuizSubject = .logic
     @State private var pool = QuestionPool.shared
@@ -84,11 +95,15 @@ struct BotPracticeView: View {
         .task {
             pool.startListening()
         }
+        // Feature 7: each subject keeps its own skill score.
+        .onChange(of: subject) {
+            engine.select(subject)
+        }
         .alert("Leave this practice?", isPresented: $showLeaveAlert) {
             Button("Leave", role: .destructive) { leaveGoesToSetup ? leaveSession() : dismiss() }
             Button("Keep practicing", role: .cancel) {}
         } message: {
-            Text("Your answers in this run won't be saved.")
+            Text("This run won't be added to your match history.")
         }
         .coachHintSheet(isPresented: $showCoachSheet,
                         question: question,
@@ -134,8 +149,9 @@ struct BotPracticeView: View {
             VStack(spacing: 14) {
                 infoRow("Topic", topicName)
                 infoRow("Practice length", "\(totalQuestions) questions")
-                infoRow("Difficulty", "Levels \(engine.floor.rawValue)–\(engine.ceiling.rawValue)")
+                infoRow("Your limits", "Levels \(engine.floor.rawValue)–\(engine.ceiling.rawValue)")
                 infoRow("Opponent", "Practice bot")
+                SkillMeter(engine: engine)      // Feature 7: where this subject starts
             }
             .practiceCard(Color.btSurface)
 
@@ -182,11 +198,13 @@ struct BotPracticeView: View {
                     .btFont(size: 30, weight: .semibold)
                     .foregroundStyle(Color.btTextDark)
                     .padding(.top, 12)
-                Text("AI Practice Match · Question \(index + 1) of \(totalQuestions)")
+                Text("Guided practice · Question \(index + 1) of \(totalQuestions)")
                     .font(.subheadline)
                     .foregroundStyle(Color.btTextMuted)
                 PracticeTagChip(text: levelChipText)
                 PracticeProgressBar(fraction: Double(index + 1) / Double(totalQuestions))
+                SkillMeter(engine: engine, compact: true)
+                if isReview { reviewTag }
                 Text(question.text)
                     .btFont(size: 20, weight: .medium)
                     .foregroundStyle(Color.btTextDark)
@@ -218,6 +236,9 @@ struct BotPracticeView: View {
                 .accessibilityElement(children: .combine)
                 .font(.footnote)
                 .practiceCard(Color.btMint.opacity(0.7))
+
+                SkillMeter(engine: engine, compact: true)
+                if isReview { reviewTag }
 
                 Text(question.text)
                     .btFont(size: 18, weight: .medium)
@@ -258,6 +279,16 @@ struct BotPracticeView: View {
         .task(id: question.id) {
             if guided && stage == .question { await askHint() }
         }
+    }
+
+    /// Feature 7: marks a missed question coming back for review.
+    private var reviewTag: some View {
+        Label("Review · you missed this one before", systemImage: "arrow.counterclockwise")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.bpLavenderText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.bpLavender, in: Capsule())
     }
 
     private var hintCard: some View {
@@ -309,7 +340,7 @@ struct BotPracticeView: View {
                 .btFont(size: 30, weight: .semibold)
                 .foregroundStyle(Color.btTextDark)
                 .padding(.top, 12)
-            Text("\(guided ? "AI Practice Match" : "Bot practice") · Question \(index + 1) of \(totalQuestions)")
+            Text("\(guided ? "Guided practice" : "Practice") · Question \(index + 1) of \(totalQuestions)")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextMuted)
             PracticeTagChip(text: levelChipText)
@@ -361,6 +392,12 @@ struct BotPracticeView: View {
 
             whyOthersCard
 
+            // Feature 7: how the answer moved the skill score, and any level change.
+            if let change = engine.lastChange {
+                LevelChangeBanner(change: change)
+            }
+            skillChangeLine(correct: correct)
+
             ReportQuestionButton {
                 reportTarget = ReportTarget(question: ReviewQuestion(question),
                                             subject: subject.rawValue,   // the subject being practised
@@ -370,6 +407,27 @@ struct BotPracticeView: View {
 
             Button(index + 1 >= totalQuestions ? "Finish" : "Next question") { nextStep() }
                 .buttonStyle(BPPrimaryButtonStyle())
+        }
+    }
+
+    /// "+9 skill · 38 · Medium", plus a note when a review was answered.
+    private func skillChangeLine(correct: Bool) -> some View {
+        let delta = Int(engine.lastDelta.rounded())
+        let sign = delta > 0 ? "+" : ""
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(sign)\(delta) \(engine.subject.rawValue) skill · now \(Int(engine.rating.rounded())) (\(engine.current.title))")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(delta >= 0 ? Color.btPrimary : Color.bpRoseText)
+            if isReview {
+                Text(correct ? "Learned! This one won't come back unless you miss it again."
+                             : "This one will come back again in a couple of rounds.")
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+            } else if !correct {
+                Text("It will come back in a couple of rounds so you can try it again.")
+                    .font(.caption)
+                    .foregroundStyle(Color.btTextMuted)
+            }
         }
     }
 
@@ -412,7 +470,7 @@ struct BotPracticeView: View {
                 .btFont(size: 30, weight: .semibold)
                 .foregroundStyle(Color.btTextDark)
                 .padding(.top, 12)
-            Text("\(guided ? "AI Practice Match" : "Bot practice") · \(answers.count) of \(totalQuestions) complete")
+            Text("\(guided ? "Guided practice" : "Practice") · \(answers.count) of \(totalQuestions) complete")
                 .font(.subheadline)
                 .foregroundStyle(Color.btTextMuted)
 
@@ -458,6 +516,23 @@ struct BotPracticeView: View {
                                 .foregroundStyle(Color.btTextMuted)
                         }
                     }
+                }
+            }
+            .practiceCard(Color.btSurface, radius: 18)
+
+            // Feature 7: where the round left the skill score, and the next step.
+            VStack(alignment: .leading, spacing: 12) {
+                SkillMeter(engine: engine)
+                if let step = nextStepCard {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.btTextDark)
+                        Text(step.text)
+                            .font(.footnote)
+                            .foregroundStyle(Color.btTextMuted)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
             .practiceCard(Color.btSurface, radius: 18)
@@ -535,8 +610,11 @@ struct BotPracticeView: View {
     private func startMatch(guided: Bool) {
         self.guided = guided
         progress.startMatch()
+        engine.select(subject)          // Feature 7: this subject's own skill score
+        learning.startRound()           // reviews are scheduled in rounds
         index = 0
         usedTexts = []
+        reviewsThisRun = 0
         answers = []
         botAnswers = []
         selected = nil
@@ -545,6 +623,7 @@ struct BotPracticeView: View {
         loadingHint = false
         hintsUsed = 0
         question = nextQuestion()
+        questionShownAt = Date()
         stage = .question
     }
 
@@ -573,17 +652,60 @@ struct BotPracticeView: View {
             : "\(missing.joined(separator: ", ")) will open once an admin approves enough questions."
     }
 
-    /// A question at the engine's current level that hasn't been asked this run;
-    /// if none is left at that level, the nearest level.
+    /// Feature 7 · smart repeats. Picks the next question for the engine's current level,
+    /// never one already asked this run, in this order:
+    ///   1. a question you missed before whose review round has come (up to 2 a round,
+    ///      within one level of yours), so mistakes come back until they're learned
+    ///   2. a question you've never seen, at your level
+    ///   3. a question you've never seen, one level away
+    ///   4. one you already answered right, the longest ago first, at your level
+    ///   5. anything left in the subject, nearest level and longest ago first
     private func nextQuestion() -> Question {
         let target = engine.current.rawValue
-        let candidates = pool.questions(for: subject).filter { !usedTexts.contains($0.text) }
-        let pick = candidates.filter { $0.level == target }.randomElement()
-            ?? candidates.shuffled().min { abs($0.level - target) < abs($1.level - target) }
-        // Every question in this subject has been asked: allow repeats rather than switching subject.
-        guard let pick = pick ?? pool.questions(for: subject).randomElement() else {
+        let all = pool.questions(for: subject)
+        let fresh = all.filter { !usedTexts.contains($0.text) }
+        let seenLongAgo: (PooledQuestion, PooledQuestion) -> Bool = {
+            (learning.memory(for: $0.key)?.lastRound ?? 0) < (learning.memory(for: $1.key)?.lastRound ?? 0)
+        }
+
+        var pick: PooledQuestion?
+        isReview = false
+        if reviewsThisRun < maxReviewsPerRound,
+           let review = fresh.filter({ learning.isDue($0.key) && abs($0.level - target) <= 1 }).randomElement() {
+            pick = review
+            isReview = true
+            reviewsThisRun += 1
+        }
+        let unseen: [PooledQuestion] = fresh.filter { learning.memory(for: $0.key) == nil }
+        if pick == nil {
+            pick = unseen.filter { $0.level == target }.randomElement()
+        }
+        if pick == nil {
+            pick = unseen.filter { abs($0.level - target) == 1 }.randomElement()
+        }
+        if pick == nil {
+            let known: [PooledQuestion] = fresh.filter { question in
+                question.level == target && (learning.memory(for: question.key)?.isKnown ?? false)
+            }
+            pick = known.sorted(by: seenLongAgo).first
+        }
+        if pick == nil {
+            let nearest: [PooledQuestion] = fresh.sorted { a, b in
+                let da = abs(a.level - target)
+                let db = abs(b.level - target)
+                return da != db ? da < db : seenLongAgo(a, b)
+            }
+            pick = nearest.first
+        }
+        if pick == nil {
+            pick = all.randomElement()      // everything was asked this run: allow repeats
+        }
+
+        guard let pick else {
+            questionKey = ""
             return QuestionBank.next(for: engine.current)
         }
+        questionKey = pick.key
         // A built-in question keeps its skill, second hint and "why not" notes for the Coach,
         // unless an admin has fixed it (then the fixed text is used as it is).
         if let full = QuestionBank.builtIn(key: pick.key), full.text == pick.text {
@@ -592,6 +714,64 @@ struct BotPracticeView: View {
         return Question(text: pick.text, options: pick.options, correctIndex: pick.correctIndex,
                         explanation: pick.explanation, hint: pick.hint,
                         difficulty: Difficulty(rawValue: pick.level) ?? engine.current)
+    }
+
+    // MARK: - Where the player stands (Feature 7)
+
+    /// Questions in this subject at a level.
+    private func questions(at level: Difficulty) -> [PooledQuestion] {
+        pool.questions(for: subject).filter { $0.level == level.rawValue }
+    }
+
+    /// Never-seen questions left at a level.
+    private func unseenCount(at level: Difficulty) -> Int {
+        questions(at: level).filter { learning.memory(for: $0.key) == nil }.count
+    }
+
+    /// Missed questions in this subject still waiting to come back.
+    private var pendingReviews: Int {
+        pool.questions(for: subject).filter { learning.memory(for: $0.key)?.dueRound != nil }.count
+    }
+
+    /// Every question at the level answered right, with no reviews waiting.
+    private func hasCleared(_ level: Difficulty) -> Bool {
+        let list = questions(at: level)
+        return !list.isEmpty && list.allSatisfy { learning.memory(for: $0.key)?.isKnown ?? false }
+    }
+
+    /// The subject with the lowest skill score (not practised counts as lowest).
+    private var weakestOtherSubject: QuizSubject? {
+        QuizSubject.allCases.filter { $0 != subject && practiceSubjects.contains($0) }
+            .min { (learning.skill(for: $0)?.rating ?? -1) < (learning.skill(for: $1)?.rating ?? -1) }
+    }
+
+    /// The next step for the player, shown when a round ends.
+    private var nextStepCard: (title: String, text: String)? {
+        let level = engine.current
+        let next = Difficulty(rawValue: level.rawValue + 1)
+        if hasCleared(level) {
+            if let next, level < engine.ceiling {
+                return ("\(level.title) \(subject.rawValue) cleared!",
+                        "You've answered every \(level.title) \(subject.rawValue) question right. Keep it up and you'll move up to \(next.title).")
+            }
+            if let next {
+                return ("You've mastered \(level.title) \(subject.rawValue)!",
+                        "Raise your challenge ceiling in Profile → Edit profile to unlock \(next.title) questions.")
+            }
+            let other = weakestOtherSubject.map { " Try \($0.rawValue) next, or" } ?? ""
+            return ("You've mastered Expert \(subject.rawValue)! 🏆",
+                    "\(other) take on real players in Quick play, a room or a tournament.")
+        }
+        if pendingReviews > 0 {
+            return ("Mistakes come back",
+                    "\(pendingReviews) \(pendingReviews == 1 ? "question you missed comes" : "questions you missed come") back in your next rounds, until you get \(pendingReviews == 1 ? "it" : "them") right.")
+        }
+        let left = unseenCount(at: level)
+        if left > 0 {
+            return ("\(left) new \(level.title) \(left == 1 ? "question" : "questions") to go",
+                    "Your skill decides what comes next: answer well and harder questions open up.")
+        }
+        return nil
     }
 
     private func leaveSession() {
@@ -619,7 +799,13 @@ struct BotPracticeView: View {
         answers.append(AnswerRecord(question: question, chosen: chosen, correct: correct))
         botAnswers.append(BotPlayer.answersCorrectly(at: question.difficulty))
         if !correct { progress.addMissed(question, chosen: chosen, number: index + 1) }
-        engine.record(correct: correct)
+        // Feature 7: move the skill score (quick answers count a little more, hints a little
+        // less) and remember the question so a miss comes back later.
+        engine.record(correct: correct,
+                      level: question.difficulty,
+                      seconds: Date().timeIntervalSince(questionShownAt),
+                      hintsUsed: hintStep)
+        if !questionKey.isEmpty { learning.remember(questionKey, correct: correct) }
         GameEffects.answer(correct: correct)   // A6
         stage = .feedback
     }
@@ -645,6 +831,7 @@ struct BotPracticeView: View {
             usedTexts.insert(question.text)
             index += 1
             question = nextQuestion()
+            questionShownAt = Date()
             selected = nil
             hintStep = 0
             hintText = nil

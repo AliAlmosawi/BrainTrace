@@ -12,17 +12,13 @@ struct DashboardView: View {
     @Binding var selectedTab: AppTab
     @State private var viewModel = DashboardViewModel()
 
-    // Integration: real account, tournaments and admin role
+    // Integration: real account and tournaments
     @Environment(AuthService.self) private var auth
     @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
     @Environment(TournamentStore.self) private var store
     @Environment(PlayerStore.self) private var player
     @State private var showCreateRoom = false
-    @State private var showAdminQueue = false
     @State private var selectedTournament: UUID?
-
-    private var isAdmin: Bool { appState.isAdmin(auth: auth, demo: demo) }
 
     var body: some View {
         ScrollView {
@@ -43,7 +39,6 @@ struct DashboardView: View {
                     .padding(.top, -44)                     // overlaps the header
                     circleSection
                     upNextSection
-                    if isAdmin { adminSection }
                 }
                 .btReadableWidth()
                 .padding(.horizontal, 20)
@@ -54,7 +49,6 @@ struct DashboardView: View {
         .background(BrainTraceBackground())
         .toolbar(.hidden, for: .navigationBar)              // the header shows the app name
         .navigationDestination(isPresented: $showCreateRoom) { CreateRoomView(showsCancel: false) }
-        .navigationDestination(isPresented: $showAdminQueue) { AdminQueueView() }
         .navigationDestination(item: $selectedTournament) { id in TournamentDetailView(id: id) }
         .task(id: refreshKey) {
             viewModel.refresh(tournaments: store.tournaments, isJoined: store.isJoined)
@@ -63,7 +57,7 @@ struct DashboardView: View {
 
     /// Changes whenever the account, the tournaments or what you joined change.
     private var refreshKey: String {
-        "\(auth.user?.uid ?? "")|\(store.tournaments.map { "\($0.id)\($0.startsAt)\($0.isCancelled)" })|\(store.joinedIDs.count)"
+        "\(auth.user?.uid ?? "")|\(store.tournaments.map { "\($0.id)\($0.startsAt)\($0.isCancelled)\($0.hasStarted)\($0.isComplete)\($0.isFull)" })|\(store.joinedIDs.count)"
     }
 
     private var streakText: String {
@@ -71,18 +65,6 @@ struct DashboardView: View {
         case 0:  "No streak yet"
         case 1:  "1-day streak"
         default: "\(player.streak)-day streak"
-        }
-    }
-
-    // Integration: admin entry to the question review queue (Feature 14)
-    private var adminSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Admin", trailing: "")
-            Button { showAdminQueue = true } label: {
-                BTActionTile(icon: "checklist", title: "Review queue",
-                             subtitle: "Reports, quizzes and AI questions")
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -116,7 +98,8 @@ struct DashboardView: View {
                     PlayerAvatar(size: 44)
                         .background(Circle().fill(.white))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(player.handle)
+                        // The display name stands in until the handle is ready.
+                        Text(player.handle.isEmpty ? player.displayName : player.handle)
                             .font(.subheadline.weight(.semibold))
                         Text("Level \(player.level) · \(player.levelTitle)")
                             .font(.caption)

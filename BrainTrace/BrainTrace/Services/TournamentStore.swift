@@ -24,18 +24,36 @@ enum TournamentError: LocalizedError {
     case closed, full, locked
     case capacityTooLow(Int)
     case invalidQuestion(String)
+    case noPlayers, noQuestions, alreadyStarted
 
     var errorDescription: String? {
         switch self {
         case .closed: "This tournament isn't open for joining."
         case .full: "This tournament is full."
-        case .locked: "Questions can't be changed once the tournament has started."
+        case .locked: "This can't be changed any more: the tournament has started or finished."
         case .capacityTooLow(let joined):
             joined > 0 ? "\(joined) learners have already joined, so places can't go below that."
                        : "There must be at least 1 place."
         case .invalidQuestion(let reason): reason
+        case .noPlayers: "No one has joined yet, so there's no one to draw into groups."
+        case .noQuestions: "Add at least one question before starting."
+        case .alreadyStarted: "The groups have already been drawn."
         }
     }
+}
+
+/// Where the signed-in player stands in a tournament's bracket.
+enum BracketStatus {
+    case notJoined
+    case removed                                   // the admin took you off the list
+    case waitingForDraw                            // joined, groups not drawn yet
+    case notInDraw                                 // joined too late for the draw
+    case upcoming(TournamentRound, MatchGroup)     // drawn, round starts in a few seconds
+    case playing(TournamentRound, MatchGroup)      // round open, you still have questions
+    case waitingForGroup(TournamentRound, MatchGroup)   // you finished, others still playing
+    case advanced(TournamentRound)                 // you won your group, next draw coming
+    case eliminated(TournamentRound, place: Int)
+    case finished(place: Int)                      // the tournament is over
 }
 
 @Observable
@@ -56,8 +74,23 @@ final class TournamentStore {
     struct PlayerEntry: Codable {
         var name: String
         var joinedIDs: Set<UUID> = []
-        var attempts: [UUID: Attempt] = [:]
+        var attempts: [UUID: Attempt] = [:]          // legacy, before rounds
         var seenCancellations: Set<UUID> = []
+        /// Answers per round, keyed "<tournament id>#<round number>".
+        var rounds: [String: RoundPlay] = [:]
+
+        init(name: String) { self.name = name }
+
+        enum CodingKeys: String, CodingKey { case name, joinedIDs, attempts, seenCancellations, rounds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Player"
+            joinedIDs = try c.decodeIfPresent(Set<UUID>.self, forKey: .joinedIDs) ?? []
+            attempts = (try? c.decodeIfPresent([UUID: Attempt].self, forKey: .attempts)) ?? [:]
+            seenCancellations = try c.decodeIfPresent(Set<UUID>.self, forKey: .seenCancellations) ?? []
+            rounds = (try? c.decodeIfPresent([String: RoundPlay].self, forKey: .rounds)) ?? [:]
+        }
     }
 
     // v3: starts empty. Older versions were seeded with sample tournaments.
@@ -87,17 +120,27 @@ final class TournamentStore {
 
     func tournament(_ id: UUID) -> Tournament? { tournaments.first { $0.id == id } }
     func isJoined(_ tournament: Tournament) -> Bool { joinedIDs.contains(tournament.id) }
-    func attempt(for id: UUID) -> Attempt { me?.attempts[id] ?? Attempt() }
 
+    /// Questions can be added until the tournament ends; ones already played stay locked.
     func canEditQuestions(_ tournament: Tournament) -> Bool {
-        tournament.currentPhase == .upcoming || tournament.currentPhase == .lobbyOpen
+        let phase = tournament.currentPhase
+        return phase != .ended && phase != .cancelled
+    }
+
+    func name(of playerID: String) -> String {
+        playerID == currentUserID ? "You" : (players[playerID]?.name ?? "Player")
+    }
+
+    /// Accounts that joined and weren't removed by the admin.
+    func joinedPlayerIDs(in tournament: Tournament) -> [String] {
+        players.filter { $0.value.joinedIDs.contains(tournament.id) && !tournament.removedPlayerIDs.contains($0.key) }
+            .map(\.key)
+            .sorted { (players[$0]?.name ?? "") < (players[$1]?.name ?? "") }
     }
 
     /// Names of the other accounts that joined (for the lobby).
     func otherPlayers(in tournament: Tournament) -> [String] {
-        players.filter { $0.key != currentUserID && $0.value.joinedIDs.contains(tournament.id) }
-            .map(\.value.name)
-            .sorted()
+        joinedPlayerIDs(in: tournament).filter { $0 != currentUserID }.compactMap { players[$0]?.name }
     }
 
     private func index(of id: UUID) -> Int? { tournaments.firstIndex { $0.id == id } }
@@ -111,10 +154,9 @@ final class TournamentStore {
         players[id] = entry
     }
 
-    /// Real headcount: the accounts that joined.
+    /// Real headcount: the accounts that joined (minus anyone the admin removed).
     private func refreshCount(_ i: Int) {
-        let id = tournaments[i].id
-        tournaments[i].participantCount = players.values.filter { $0.joinedIDs.contains(id) }.count
+        tournaments[i].participantCount = joinedPlayerIDs(in: tournaments[i]).count
     }
 
     private func refreshAllCounts() {
@@ -126,7 +168,7 @@ final class TournamentStore {
     func join(_ tournament: Tournament) throws {
         guard currentUserID != nil, let i = index(of: tournament.id), !isJoined(tournament) else { return }
         let phase = tournaments[i].currentPhase
-        guard phase == .upcoming || phase == .lobbyOpen else { throw TournamentError.closed }
+        guard (phase == .upcoming || phase == .lobbyOpen) && !tournaments[i].hasStarted else { throw TournamentError.closed }
         guard !tournaments[i].isFull else { throw TournamentError.full }
 
         updateMe { $0.joinedIDs.insert(tournament.id) }
@@ -134,50 +176,236 @@ final class TournamentStore {
         saveMe()
     }
 
+    /// Only before the groups are drawn: after that your place in the bracket stays.
     func leave(_ tournament: Tournament) {
-        guard let i = index(of: tournament.id), isJoined(tournament) else { return }
-        updateMe {
-            $0.joinedIDs.remove(tournament.id)
-            $0.attempts[tournament.id] = nil
-        }
+        guard let i = index(of: tournament.id), isJoined(tournament), !tournaments[i].hasStarted else { return }
+        updateMe { $0.joinedIDs.remove(tournament.id) }
         refreshCount(i)
         saveMe()
     }
 
-    func submit(choice: Int, for question: TournamentQuestion, in tournamentID: UUID) {
-        updateMe { $0.attempts[tournamentID, default: Attempt()].answers[question.id] = choice }
+    private static func key(_ tournamentID: UUID, _ round: Int) -> String { "\(tournamentID.uuidString)#\(round)" }
+
+    func roundPlay(for playerID: String? = nil, in tournamentID: UUID, round: Int) -> RoundPlay {
+        guard let id = playerID ?? currentUserID else { return RoundPlay() }
+        return players[id]?.rounds[Self.key(tournamentID, round)] ?? RoundPlay()
+    }
+
+    private func updateMyRound(_ tournamentID: UUID, _ round: Int, _ change: (inout RoundPlay) -> Void) {
+        updateMe { entry in
+            var play = entry.rounds[Self.key(tournamentID, round)] ?? RoundPlay()
+            change(&play)
+            entry.rounds[Self.key(tournamentID, round)] = play
+        }
         saveMe()
+    }
+
+    func submit(_ response: QuestionResponse, for question: TournamentQuestion, in tournamentID: UUID, round: Int) {
+        updateMyRound(tournamentID, round) { play in
+            if play.responses[question.id] == nil { play.responses[question.id] = response }
+        }
     }
 
     /// When this question was first shown to you; saved the first time it is asked for.
-    func questionStart(for questionID: UUID, in tournamentID: UUID) -> Date {
-        if let started = attempt(for: tournamentID).questionStartedAt?[questionID] { return started }
+    func questionStart(for questionID: UUID, in tournamentID: UUID, round: Int) -> Date {
+        if let started = roundPlay(in: tournamentID, round: round).startedAt[questionID] { return started }
         let now = Date()
-        updateMe { entry in
-            var attempt = entry.attempts[tournamentID] ?? Attempt()
-            attempt.questionStartedAt = (attempt.questionStartedAt ?? [:]).merging([questionID: now]) { old, _ in old }
-            entry.attempts[tournamentID] = attempt
+        updateMyRound(tournamentID, round) { play in
+            if play.startedAt[questionID] == nil { play.startedAt[questionID] = now }
         }
-        saveMe()
         return now
     }
 
-    /// Moves to the next question. Returns true when this call finished the tournament.
+    /// Moves to the next question of the round. Returns true when this call finished the round.
     @discardableResult
-    func advance(in tournamentID: UUID) -> Bool {
-        guard let t = tournament(tournamentID) else { return false }
+    func advance(in tournamentID: UUID, round: Int, questionCount: Int) -> Bool {
         var finishedNow = false
-        updateMe { entry in
-            var attempt = entry.attempts[tournamentID] ?? Attempt()
-            attempt.currentIndex += 1
-            if attempt.currentIndex >= t.questions.count && !attempt.isFinished {
-                attempt.isFinished = true
+        updateMyRound(tournamentID, round) { play in
+            play.currentIndex += 1
+            if play.currentIndex >= questionCount && !play.isFinished {
+                play.isFinished = true
                 finishedNow = true
             }
-            entry.attempts[tournamentID] = attempt
         }
-        saveMe()
         return finishedNow
+    }
+
+    // MARK: Scores and standings
+
+    func score(of playerID: String, in round: TournamentRound, of tournament: Tournament) -> RoundScore {
+        let play = roundPlay(for: playerID, in: tournament.id, round: round.number)
+        let limit = Double(tournament.secondsPerQuestion)
+        var score = RoundScore(isFinished: play.isFinished)
+        for question in tournament.questions(in: round) {
+            guard let response = play.responses[question.id] else { score.seconds += limit; continue }
+            score.answered += 1
+            if question.isCorrect(response) { score.correct += 1 }
+            let start = play.startedAt[question.id] ?? response.answeredAt
+            score.seconds += response.isEmpty ? limit : min(max(0, response.answeredAt.timeIntervalSince(start)), limit)
+        }
+        return score
+    }
+
+    /// Best first: most correct, then fastest, then a fair coin flip that is the same on every phone.
+    func ranking(of group: MatchGroup, in round: TournamentRound, of tournament: Tournament) -> [String] {
+        if let saved = group.ranking { return saved }
+        let scores = Dictionary(uniqueKeysWithValues: group.playerIDs.map { ($0, score(of: $0, in: round, of: tournament)) })
+        return group.playerIDs.sorted { a, b in
+            let sa = scores[a] ?? RoundScore(), sb = scores[b] ?? RoundScore()
+            if sa.correct != sb.correct { return sa.correct > sb.correct }
+            if sa.seconds != sb.seconds { return sa.seconds < sb.seconds }
+            let seed = "\(tournament.id)#\(round.number)"
+            return TournamentQuestion.stableHash(a + seed) < TournamentQuestion.stableHash(b + seed)
+        }
+    }
+
+    /// Everyone in the draw, 1st place first. Players knocked out later rank above players
+    /// knocked out earlier; within a round, by their place in their group, then by score.
+    func standings(for tournament: Tournament) -> [Standing] {
+        var rows: [(id: String, reached: Int, position: Int, last: RoundScore, correct: Int, answered: Int, stillIn: Bool)] = []
+
+        for id in tournament.bracketPlayerIDs {
+            guard let last = tournament.rounds.last(where: { $0.playerIDs.contains(id) }),
+                  let group = last.group(of: id) else { continue }
+            let position = ranking(of: group, in: last, of: tournament).firstIndex(of: id) ?? 0
+            var correct = 0, answered = 0
+            for round in tournament.rounds where round.playerIDs.contains(id) {
+                let s = score(of: id, in: round, of: tournament)
+                correct += s.correct
+                answered += s.answered
+            }
+            let stillIn = !tournament.isComplete && last.number == tournament.rounds.count
+                && (!last.isClosed || group.winnerID == id)
+            rows.append((id, last.number, position, score(of: id, in: last, of: tournament), correct, answered, stillIn))
+        }
+
+        rows.sort { a, b in
+            if a.reached != b.reached { return a.reached > b.reached }
+            if a.position != b.position { return a.position < b.position }
+            if a.last.correct != b.last.correct { return a.last.correct > b.last.correct }
+            if a.last.seconds != b.last.seconds { return a.last.seconds < b.last.seconds }
+            if a.correct != b.correct { return a.correct > b.correct }
+            return name(of: a.id) < name(of: b.id)
+        }
+
+        return rows.enumerated().map { index, row in
+            Standing(playerID: row.id, name: name(of: row.id), correct: row.correct, answered: row.answered,
+                     rank: index + 1, roundReached: row.reached, isStillIn: row.stillIn,
+                     isYou: row.id == currentUserID)
+        }
+    }
+
+    func status(in tournament: Tournament, at now: Date = Date()) -> BracketStatus {
+        guard let me = currentUserID else { return .notJoined }
+        if tournament.removedPlayerIDs.contains(me) { return .removed }
+        guard tournament.hasStarted else { return isJoined(tournament) ? .waitingForDraw : .notJoined }
+        guard tournament.bracketPlayerIDs.contains(me) else { return isJoined(tournament) ? .notInDraw : .notJoined }
+
+        let place = standings(for: tournament).first { $0.isYou }?.rank ?? 0
+        if tournament.isComplete { return .finished(place: place) }
+        guard let round = tournament.rounds.last(where: { $0.playerIDs.contains(me) }),
+              let group = round.group(of: me) else { return .notInDraw }
+
+        if round.isClosed {
+            return group.winnerID == me ? .advanced(round) : .eliminated(round, place: place)
+        }
+        if now < round.startedAt { return .upcoming(round, group) }
+        return roundPlay(in: tournament.id, round: round.number).isFinished
+            ? .waitingForGroup(round, group) : .playing(round, group)
+    }
+
+    // MARK: Running the bracket (admin / host)
+
+    /// Draws round 1 from everyone who joined and starts it now.
+    func startTournament(_ tournament: Tournament) throws {
+        guard let i = index(of: tournament.id) else { return }
+        guard !tournaments[i].isCancelled, !tournaments[i].isComplete else { throw TournamentError.locked }
+        guard !tournaments[i].hasStarted else { throw TournamentError.alreadyStarted }
+        guard !tournaments[i].questions.isEmpty else { throw TournamentError.noQuestions }
+        let ids = joinedPlayerIDs(in: tournaments[i])
+        guard !ids.isEmpty else { throw TournamentError.noPlayers }
+
+        let now = Date()
+        if tournaments[i].startsAt > now { tournaments[i].startsAt = now }   // starting early closes joining
+        tournaments[i].rounds = [makeRound(i, number: 1, players: ids, startAt: now)]
+        save(tournament.id)
+    }
+
+    /// Saves every group's result. The winners are drawn into the next round, which starts
+    /// after a short break; closing the final finishes the tournament.
+    func closeRound(_ tournament: Tournament) {
+        guard let i = index(of: tournament.id), !tournaments[i].isComplete,
+              let r = tournaments[i].rounds.indices.last, !tournaments[i].rounds[r].isClosed else { return }
+        closeRound(i, r)
+        let round = tournaments[i].rounds[r]
+        let winners = round.groups.compactMap(\.winnerID)
+        if round.isFinal || winners.count <= 1 {
+            tournaments[i].isComplete = true
+        } else {
+            tournaments[i].rounds.append(makeRound(i, number: round.number + 1, players: winners,
+                                                   startAt: Date().addingTimeInterval(15)))
+        }
+        save(tournament.id)
+    }
+
+    private func closeRound(_ i: Int, _ r: Int) {
+        let t = tournaments[i], round = t.rounds[r]
+        for g in round.groups.indices {
+            tournaments[i].rounds[r].groups[g].ranking = ranking(of: round.groups[g], in: round, of: t)
+        }
+        tournaments[i].rounds[r].isClosed = true
+        tournaments[i].rounds[r].closesAt = min(round.closesAt, Date())
+    }
+
+    /// Ends the tournament now: the current round is scored (or dropped if it hasn't begun)
+    /// and the standings become final.
+    func finishNow(_ tournament: Tournament) {
+        guard let i = index(of: tournament.id), tournaments[i].hasStarted, !tournaments[i].isComplete else { return }
+        if let r = tournaments[i].rounds.indices.last, !tournaments[i].rounds[r].isClosed {
+            if tournaments[i].rounds[r].startedAt > Date() && r > 0 {
+                tournaments[i].rounds.removeLast()
+            } else {
+                closeRound(i, r)
+            }
+        }
+        tournaments[i].isComplete = true
+        save(tournament.id)
+    }
+
+    /// Run every second on the admin's phone while a tournament screen is open: starts
+    /// at the scheduled time and closes each round when time is up or everyone is done.
+    func autoAdvance(_ tournament: Tournament, now: Date = Date()) {
+        guard let t = self.tournament(tournament.id), !t.isCancelled, !t.isComplete else { return }
+        if !t.hasStarted {
+            if t.currentPhase == .live, !t.questions.isEmpty, !joinedPlayerIDs(in: t).isEmpty {
+                try? startTournament(t)
+            }
+            return
+        }
+        guard let round = t.openRound, now >= round.startedAt else { return }
+        let mustPlay = round.groups.filter { !$0.isBye }.flatMap(\.playerIDs)
+        let required = mustPlay.isEmpty ? round.playerIDs : mustPlay
+        let everyoneDone = required.allSatisfy { score(of: $0, in: round, of: t).isFinished }
+        if now >= round.closesAt || everyoneDone { closeRound(t) }
+    }
+
+    func autoAdvanceAll(now: Date = Date()) {
+        for t in tournaments where t.currentPhase == .live { autoAdvance(t, now: now) }
+    }
+
+    private func makeRound(_ i: Int, number: Int, players: [String], startAt: Date) -> TournamentRound {
+        let t = tournaments[i]
+        let used = Set(t.rounds.flatMap(\.questionIDs))
+        var picked = Array(t.questions.filter { !used.contains($0.id) }.prefix(t.questionsPerRound))
+        if picked.count < t.questionsPerRound {      // out of fresh questions: reuse some
+            let extra = t.questions.filter { used.contains($0.id) }.shuffled()
+            picked += extra.prefix(t.questionsPerRound - picked.count)
+        }
+        return TournamentRound(number: number,
+                               questionIDs: picked.map(\.id),
+                               groups: BracketDraw.groups(for: players, size: t.groupSize),
+                               startedAt: startAt,
+                               closesAt: startAt.addingTimeInterval(Double(t.roundSeconds)))
     }
 
     // MARK: Admin actions
@@ -194,6 +422,27 @@ final class TournamentStore {
         save(tournament.id)
     }
 
+    /// Before the draw only: the player won't be put in a group.
+    func removePlayer(_ playerID: String, from tournament: Tournament) throws {
+        guard let i = index(of: tournament.id) else { return }
+        guard !tournaments[i].hasStarted else { throw TournamentError.alreadyStarted }
+        if !tournaments[i].removedPlayerIDs.contains(playerID) { tournaments[i].removedPlayerIDs.append(playerID) }
+        refreshCount(i)
+        save(tournament.id)
+    }
+
+    func restorePlayer(_ playerID: String, to tournament: Tournament) {
+        guard let i = index(of: tournament.id) else { return }
+        tournaments[i].removedPlayerIDs.removeAll { $0 == playerID }
+        refreshCount(i)
+        save(tournament.id)
+    }
+
+    /// Admin: players who joined but were removed (so they can be put back).
+    func removedPlayers(in tournament: Tournament) -> [String] {
+        tournament.removedPlayerIDs.filter { players[$0]?.joinedIDs.contains(tournament.id) == true }
+    }
+
     func setCapacity(_ value: Int, for tournament: Tournament) throws {
         guard let i = index(of: tournament.id) else { return }
         let joined = tournaments[i].participantCount
@@ -204,10 +453,11 @@ final class TournamentStore {
 
     /// Admin: changes the details of a tournament that hasn't started yet (Feature 13).
     func updateDetails(of tournament: Tournament, title: String, summary: String,
-                       startsAt: Date, durationMinutes: Int, minLevel: Int, maxLevel: Int) throws {
+                       startsAt: Date, durationMinutes: Int, minLevel: Int, maxLevel: Int,
+                       groupSize: Int, questionsPerRound: Int, secondsPerQuestion: Int) throws {
         guard let i = index(of: tournament.id) else { return }
         let phase = tournaments[i].currentPhase
-        guard phase == .upcoming || phase == .lobbyOpen else { throw TournamentError.locked }
+        guard (phase == .upcoming || phase == .lobbyOpen) && !tournaments[i].hasStarted else { throw TournamentError.locked }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { throw TournamentError.invalidQuestion("Give the tournament a title.") }
         guard startsAt > Date() else { throw TournamentError.invalidQuestion("Pick a start time in the future.") }
@@ -217,6 +467,9 @@ final class TournamentStore {
         tournaments[i].durationMinutes = max(5, durationMinutes)
         tournaments[i].minLevel = min(minLevel, maxLevel)
         tournaments[i].maxLevel = max(minLevel, maxLevel)
+        tournaments[i].groupSize = min(4, max(2, groupSize))
+        tournaments[i].questionsPerRound = max(1, questionsPerRound)
+        tournaments[i].secondsPerQuestion = max(5, secondsPerQuestion)
         save(tournament.id)
     }
 
@@ -228,25 +481,52 @@ final class TournamentStore {
 
     // MARK: Questions (admin)
 
+    /// Checks a question of any type and tidies it up. Throws a message the editor can show.
+    static func validated(_ question: TournamentQuestion) throws -> TournamentQuestion {
+        var q = question
+        let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        q.text = trim(q.text)
+        guard !q.text.isEmpty else { throw TournamentError.invalidQuestion("Write the question first.") }
+
+        switch q.kind {
+        case .trueFalse:
+            q.options = ["True", "False"]
+            guard (0...1).contains(q.correctIndex) else { throw TournamentError.invalidQuestion("Pick True or False.") }
+        case .multipleChoice:
+            let kept = q.options.enumerated().map { ($0.offset, trim($0.element)) }.filter { !$0.1.isEmpty }
+            guard kept.count >= 2 else { throw TournamentError.invalidQuestion("Add at least two answer options.") }
+            guard let newCorrect = kept.firstIndex(where: { $0.0 == q.correctIndex }) else {
+                throw TournamentError.invalidQuestion("Mark a correct answer that has text.")
+            }
+            q.options = kept.map(\.1)
+            q.correctIndex = newCorrect
+        case .multiSelect:
+            let kept = q.options.enumerated().map { ($0.offset, trim($0.element)) }.filter { !$0.1.isEmpty }
+            guard kept.count >= 2 else { throw TournamentError.invalidQuestion("Add at least two answer options.") }
+            let correct = kept.indices.filter { q.correctIndices.contains(kept[$0].0) }
+            guard !correct.isEmpty else { throw TournamentError.invalidQuestion("Tick at least one correct answer.") }
+            q.options = kept.map(\.1)
+            q.correctIndices = correct
+        case .fillBlank:
+            q.acceptedAnswers = q.acceptedAnswers.map(trim).filter { !$0.isEmpty }
+            guard !q.acceptedAnswers.isEmpty else { throw TournamentError.invalidQuestion("Type the answer that fills the blank.") }
+            if !q.text.contains(TournamentQuestion.blank) { q.text += " \(TournamentQuestion.blank)" }
+            q.options = []
+        case .ordering:
+            q.options = q.options.map(trim).filter { !$0.isEmpty }
+            guard q.options.count >= 2 else { throw TournamentError.invalidQuestion("Add at least two items to put in order.") }
+            guard Set(q.options.map { $0.lowercased() }).count == q.options.count else {
+                throw TournamentError.invalidQuestion("Each item needs to be different.")
+            }
+        }
+        return q
+    }
+
     /// Adds the question, or updates it if one with the same id already exists.
     func saveQuestion(_ question: TournamentQuestion, in tournamentID: UUID) throws {
         guard let i = index(of: tournamentID) else { return }
-        guard canEditQuestions(tournaments[i]) else { throw TournamentError.locked }
-
-        var q = question
-        q.text = q.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        q.options = q.options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-        guard !q.text.isEmpty else {
-            throw TournamentError.invalidQuestion("Write the question first.")
-        }
-        guard q.options.count >= 2, !q.options.contains(where: \.isEmpty) else {
-            throw TournamentError.invalidQuestion("Add at least two answer options.")
-        }
-        guard q.options.indices.contains(q.correctIndex) else {
-            throw TournamentError.invalidQuestion("Mark which answer is correct.")
-        }
-
+        guard canEditQuestions(tournaments[i]), !tournaments[i].isUsed(question) else { throw TournamentError.locked }
+        let q = try Self.validated(question)
         if let j = tournaments[i].questions.firstIndex(where: { $0.id == q.id }) {
             tournaments[i].questions[j] = q
         } else {
@@ -255,9 +535,30 @@ final class TournamentStore {
         save(tournamentID)
     }
 
-    func deleteQuestions(at offsets: IndexSet, in tournamentID: UUID) throws {
+    /// Adds several at once (e.g. from the question bank).
+    func addQuestions(_ questions: [TournamentQuestion], to tournamentID: UUID) throws {
         guard let i = index(of: tournamentID) else { return }
         guard canEditQuestions(tournaments[i]) else { throw TournamentError.locked }
+        tournaments[i].questions += try questions.map { try Self.validated($0) }
+        save(tournamentID)
+    }
+
+    func duplicateQuestion(_ question: TournamentQuestion, in tournamentID: UUID) throws {
+        guard let i = index(of: tournamentID) else { return }
+        guard canEditQuestions(tournaments[i]) else { throw TournamentError.locked }
+        var copy = question
+        copy.id = UUID()
+        let at = (tournaments[i].questions.firstIndex { $0.id == question.id } ?? tournaments[i].questions.count - 1) + 1
+        tournaments[i].questions.insert(copy, at: min(at, tournaments[i].questions.count))
+        save(tournamentID)
+    }
+
+    func deleteQuestions(at offsets: IndexSet, in tournamentID: UUID) throws {
+        guard let i = index(of: tournamentID) else { return }
+        guard canEditQuestions(tournaments[i]),
+              !offsets.contains(where: { tournaments[i].isUsed(tournaments[i].questions[$0]) }) else {
+            throw TournamentError.invalidQuestion("Questions already played in a round can't be deleted.")
+        }
         tournaments[i].questions.remove(atOffsets: offsets)
         save(tournamentID)
     }
@@ -288,14 +589,20 @@ final class TournamentStore {
 
     // MARK: Results
 
-    /// Real results: every account that finished this tournament. No simulated learners.
+    /// Real results: everyone in the draw, placed 1st, 2nd, 3rd… No simulated learners.
     func results(for tournament: Tournament) -> TournamentResults {
-        let learners = players.compactMap { id, entry -> (name: String, attempt: Attempt, isYou: Bool)? in
-            guard let attempt = entry.attempts[tournament.id], attempt.isFinished else { return nil }
-            let isYou = id == currentUserID
-            return (isYou ? "You" : entry.name, attempt, isYou)
+        var accuracy: [(label: String, value: Double)] = []
+        for round in tournament.rounds {
+            for (n, question) in tournament.questions(in: round).enumerated() {
+                let answers = round.playerIDs.compactMap {
+                    roundPlay(for: $0, in: tournament.id, round: round.number).responses[question.id]
+                }
+                guard !answers.isEmpty else { continue }
+                let right = answers.filter { question.isCorrect($0) }.count
+                accuracy.append(("R\(round.number)·Q\(n + 1)", Double(right) / Double(answers.count)))
+            }
         }
-        return TournamentResults.build(for: tournament, learners: learners)
+        return TournamentResults(standings: standings(for: tournament), accuracyPerQuestion: accuracy)
     }
 
     // MARK: Saving (Firestore + a copy on the phone)

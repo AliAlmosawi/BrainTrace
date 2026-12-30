@@ -35,11 +35,18 @@ final class DashboardViewModel {
             return
         }
         nextTournamentID = next.id
+        let phase = next.currentPhase
+        // Joining is only possible before round 1 is drawn (same rule as TournamentStore.join).
+        let canJoin = (phase == .upcoming || phase == .lobbyOpen) && !next.hasStarted
         nextTournament = TournamentSummary(
             title: next.title,
-            time: next.badge.capitalized,
-            theme: "\(next.topic) · \(next.sdg)",
-            isOpen: !isJoined(next) && !next.isFull
+            time: phase == .live ? "Live now" : next.badge.capitalized,
+            // Leave out empty parts so there's no stray "·".
+            theme: [next.topic, next.sdg]
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · "),
+            isOpen: canJoin && !isJoined(next) && !next.isFull
         )
     }
 }

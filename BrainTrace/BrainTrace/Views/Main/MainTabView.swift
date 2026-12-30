@@ -12,10 +12,34 @@
 //  Tournaments → TournamentView     (Features 4, 13 · Ali AlMawlani)
 //  Profile     → ProfileView        (Feature 11 · Huzaifa) → Settings → Achievements (Feature 10 · Mujtaba)
 //
+//  Admins get their own tabs instead (AdminTabView below): Review, Tournaments,
+//  Manage and Settings. They don't see the player screens.
+//
 
 import SwiftUI
 
 struct MainTabView: View {
+    @Environment(AuthService.self) private var auth
+    @Environment(AppState.self) private var appState
+    @Environment(DemoSession.self) private var demo
+
+    var body: some View {
+        if appState.isAdmin(auth: auth, demo: demo) {
+            AdminTabView()
+        } else if appState.mode == .normal && auth.isSignedIn && !auth.isRoleKnown {
+            // Still checking whether this account is an admin (a moment after logging in).
+            ZStack {
+                BrainTraceBackground()
+                ProgressView()
+            }
+        } else {
+            PlayerTabView()
+        }
+    }
+}
+
+/// The four player tabs from the Figma prototype.
+private struct PlayerTabView: View {
     @State private var selection: AppTab = .home
 
     @Environment(TournamentStore.self) private var store
@@ -53,6 +77,35 @@ struct MainTabView: View {
             NoticeSheet(notice: notice)
                 .presentationDetents([.medium])
         }
+    }
+}
+
+/// What an admin sees after logging in: only the admin tools.
+private struct AdminTabView: View {
+    private enum AdminTab: Hashable { case review, tournaments, manage, settings }
+
+    @State private var selection: AdminTab = .review
+    @State private var profile = ProfileViewModel()   // Settings needs it (Edit profile is hidden for admins)
+
+    var body: some View {
+        TabView(selection: $selection) {
+            // Feature 14 · Sayed Ali
+            Tab("Review", systemImage: "checklist", value: AdminTab.review) {
+                NavigationStack { AdminQueueView() }
+            }
+            // Feature 13 · Ali AlMawlani (shows New tournament and Manage for admins)
+            Tab("Tournaments", systemImage: "trophy", value: AdminTab.tournaments) {
+                NavigationStack { TournamentView() }
+            }
+            // Feature 15 · Mujtaba
+            Tab("Manage", systemImage: "person.2.badge.gearshape", value: AdminTab.manage) {
+                NavigationStack { AdminManagementView() }
+            }
+            Tab("Settings", systemImage: "gearshape", value: AdminTab.settings) {
+                NavigationStack { AccountSettingsView(profile: profile) }
+            }
+        }
+        .tint(Color.btPrimary)
     }
 }
 

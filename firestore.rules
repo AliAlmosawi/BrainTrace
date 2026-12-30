@@ -2,19 +2,31 @@ rules_version = '2';
 
 // BrainTrace · Firestore security rules
 // Paste into Firebase console → Firestore Database → Rules → Publish.
-// Admins are accounts with the custom claim { admin: true } (AuthService reads the same claim).
+// Admins: add a document admins/{uid} in the Firebase console (the document ID is the
+// user's UID from Authentication → Users; no fields needed). Delete it to remove the admin.
+// The older custom claim { admin: true } also still counts. AuthService checks the same two things.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
     function isMe(uid) { return signedIn() && request.auth.uid == uid; }
-    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function isAdmin() {
+      return signedIn() && (request.auth.token.admin == true
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
     // Feature 15: suspended players can still read, but can't post anything new.
     function notSuspended() {
       return !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
     }
     function changes() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Admin list. Only the Firebase console can add or remove admins (it ignores these rules);
+    // in the app, each player can only check whether they themselves are on the list.
+    match /admins/{uid} {
+      allow read: if isMe(uid);
+      allow write: if false;
+    }
 
     // A4 · Cloud Progress Sync: each player's own progress.
     match /progress/{uid} {

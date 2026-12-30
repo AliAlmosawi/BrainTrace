@@ -1,0 +1,214 @@
+//
+//  BracketView.swift
+//  BrainTrace
+//
+//  Every round of a knockout tournament: the random groups, live scores and who
+//  went through. Shared by players and admins.
+//
+
+import SwiftUI
+
+struct BracketView: View {
+    let tournamentID: UUID
+
+    @Environment(TournamentStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+
+            VStack(spacing: 0) {
+                BrandHeader(onBack: { dismiss() })
+
+                if let t = store.tournament(tournamentID) {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        ScrollView(showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 16) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Bracket")
+                                        .btFont(size: 30, weight: .semibold)
+                                        .foregroundColor(.btInk)
+                                    Text("\(t.title) · \(t.formatLine)")
+                                        .font(.subheadline)
+                                        .foregroundColor(.btMuted)
+                                }
+                                .padding(.top, 8)
+
+                                if t.rounds.isEmpty {
+                                    Text("Groups are drawn at random when the tournament starts. \(store.joinedPlayerIDs(in: t).count) joined so far.")
+                                        .btFont(size: 13)
+                                        .foregroundColor(.btMuted)
+                                        .btCard()
+                                }
+
+                                ForEach(t.rounds.reversed()) { round in
+                                    RoundSection(tournament: t, round: round, now: context.date)
+                                }
+                            }
+                            .btReadableWidth()
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 24)
+                        }
+                    }
+                } else {
+                    Spacer()
+                }
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .hostsTournaments()
+    }
+}
+
+/// One round: its status and every group in it.
+struct RoundSection: View {
+    let tournament: Tournament
+    let round: TournamentRound
+    let now: Date
+
+    @Environment(TournamentStore.self) private var store
+
+    private var statusText: String {
+        if round.isClosed { return "Finished" }
+        if now < round.startedAt { return "Starts in \(clockText(Int(round.startedAt.timeIntervalSince(now).rounded(.up))))" }
+        return "Live · closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now)))))"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(tournament.roundName(round))
+                    .btFont(size: 18, weight: .semibold)
+                    .foregroundColor(.btInk)
+                Spacer()
+                BadgePill(text: statusText.uppercased(), style: round.isClosed ? .lavender : .mint)
+            }
+            Text("\(round.playerIDs.count) players · \(round.groups.count) group\(round.groups.count == 1 ? "" : "s") · \(round.questionIDs.count) questions")
+                .btFont(size: 12)
+                .foregroundColor(.btMuted)
+
+            ForEach(Array(round.groups.enumerated()), id: \.element.id) { index, group in
+                GroupCard(tournament: tournament, round: round, group: group,
+                          title: round.isFinal ? "Final group" : "Group \(index + 1)")
+            }
+        }
+    }
+}
+
+/// A group's players, best first, with their score in this round.
+struct GroupCard: View {
+    let tournament: Tournament
+    let round: TournamentRound
+    let group: MatchGroup
+    let title: String
+
+    @Environment(TournamentStore.self) private var store
+
+    var body: some View {
+        let ranking = store.ranking(of: group, in: round, of: tournament)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title.uppercased())
+                    .btFont(size: 10, weight: .bold)
+                    .foregroundColor(.btTealText)
+                Spacer()
+                if group.isBye {
+                    Text("BYE · GOES THROUGH")
+                        .btFont(size: 10, weight: .bold)
+                        .foregroundColor(.btMuted)
+                }
+            }
+
+            ForEach(Array(ranking.enumerated()), id: \.element) { position, playerID in
+                let score = store.score(of: playerID, in: round, of: tournament)
+                let isWinner = round.isClosed && group.winnerID == playerID
+                let isYou = playerID == store.currentUserID
+
+                HStack(spacing: 10) {
+                    Text(round.isFinal && round.isClosed ? ordinal(position + 1) : "\(position + 1)")
+                        .btFont(size: 12, weight: .semibold)
+                        .foregroundColor(.btMuted)
+                        .frame(width: 30, alignment: .leading)
+                    Text(store.name(of: playerID))
+                        .btFont(size: 14, weight: isYou ? .bold : .regular)
+                        .foregroundColor(.btInk)
+                    if isWinner {
+                        Image(systemName: round.isFinal ? "trophy.fill" : "arrow.up.right.circle.fill")
+                            .foregroundColor(round.isFinal ? .btWarm : .btButtonGreen)
+                            .accessibilityLabel(round.isFinal ? "Champion" : "Goes through")
+                    }
+                    Spacer()
+                    Text("\(score.correct)/\(round.questionIDs.count)")
+                        .btFont(size: 13, weight: .semibold)
+                        .monospacedDigit()
+                        .foregroundColor(.btInk)
+                    Text(round.isClosed ? "\(Int(score.seconds))s"
+                         : score.isFinished ? "Done" : "\(score.answered)/\(round.questionIDs.count) played")
+                        .btFont(size: 11)
+                        .monospacedDigit()
+                        .foregroundColor(.btMuted)
+                        .frame(minWidth: 54, alignment: .trailing)
+                }
+                .padding(.vertical, 2)
+                .opacity(round.isClosed && !isWinner && !round.isFinal ? 0.55 : 1)
+            }
+        }
+        .btCard(fill: group.playerIDs.contains(store.currentUserID ?? "") ? .btMintFill : .btSurface)
+    }
+}
+
+// MARK: - Host autopilot
+
+extension View {
+    /// On an admin's phone, starts tournaments at their time and moves rounds on
+    /// (closes a round when its time is up or everyone in it has finished, then draws the next).
+    func hostsTournaments() -> some View { modifier(HostAutopilot()) }
+}
+
+private struct HostAutopilot: ViewModifier {
+    @Environment(TournamentStore.self) private var store
+    @Environment(AuthService.self) private var auth
+    @Environment(AppState.self) private var appState
+    @Environment(DemoSession.self) private var demo
+
+    func body(content: Content) -> some View {
+        let isAdmin = appState.isAdmin(auth: auth, demo: demo)
+        content.task(id: isAdmin) {
+            guard isAdmin else { return }
+            while !Task.isCancelled {
+                store.autoAdvanceAll()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+}
+
+// MARK: - Match history
+
+enum TournamentHistory {
+    /// Once your run is over (knocked out, or the tournament finished), the tournament goes
+    /// into your match history once, so it counts towards level, streak, mastery and badges.
+    static func recordIfFinished(_ tournament: Tournament, store: TournamentStore, player: PlayerStore) {
+        switch store.status(in: tournament) {
+        case .eliminated, .finished: break
+        default: return
+        }
+        guard let you = store.standings(for: tournament).first(where: \.isYou), you.answered > 0 else { return }
+        let won = tournament.isComplete && you.rank == 1
+
+        if player.matches.contains(where: { $0.id == tournament.id }) {
+            player.settleTournament(id: tournament.id, won: won, shared: false)
+            return
+        }
+        player.record(MatchRecord(id: tournament.id,
+                                  date: Date(),
+                                  subject: tournament.quizSubject,
+                                  mode: .tournament,
+                                  difficultyLevel: tournament.difficultyLevel,
+                                  questionsCorrect: you.correct,
+                                  questionsTotal: you.answered,
+                                  won: won))
+    }
+}

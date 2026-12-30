@@ -112,10 +112,11 @@ struct IdentityView: View {
                     .buttonStyle(BTPrimaryButtonStyle())
                     .disabled(!canContinue)
 
+                    // The account already exists, so this only goes back a step.
                     Button {
                         dismiss()
                     } label: {
-                        Text("Cancel")
+                        Text("Back")
                     }
                     .buttonStyle(BTSecondaryButtonStyle())
                 }

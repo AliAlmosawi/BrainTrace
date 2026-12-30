@@ -10,12 +10,17 @@ import SwiftUI
 // Figma: 02 / Log in → Dashboard
 struct LoginView: View {
     @Environment(AuthService.self) private var auth
+    @Environment(\.dismiss) private var dismiss
+    /// Opened from Sign up's "Already a member?" link: going to Sign up again just goes back.
+    var openedFromSignUp = false
     @State private var email = ""       // only lives while this page is open
     @State private var password = ""    // never stored; sent only to Firebase
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showForgotPassword = false
     @State private var failedAttempts = 0   // drives the shake animation
+    @FocusState private var emailFocused: Bool
+    @State private var passwordFocused = false
 
     var body: some View {
         ZStack {
@@ -60,15 +65,23 @@ struct LoginView: View {
                                     .foregroundStyle(Color.btInk)
                                 TextField("ari@example.com", text: $email)
                                     .keyboardType(.emailAddress)
+                                    .textContentType(.emailAddress)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
+                                    .focused($emailFocused)
+                                    .submitLabel(.next)
+                                    .onSubmit { passwordFocused = true }   // Return → password
                                     .btTextFieldStyle()
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Password").font(.subheadline).bold()
                                     .foregroundStyle(Color.btInk)
-                                BTPasswordField("Enter your password", text: $password)
+                                BTPasswordField("Enter your password", text: $password,
+                                                isFocused: $passwordFocused)
+                                    .textContentType(.password)
+                                    .submitLabel(.go)
+                                    .onSubmit { if !isLoading { logIn() } }   // Return → log in
                                 if let errorMessage {
                                     BTErrorText(message: errorMessage)
                                 }
@@ -105,12 +118,17 @@ struct LoginView: View {
                     .buttonStyle(BTPrimaryButtonStyle())
                     .disabled(isLoading)
 
-                    NavigationLink {
-                        SignUpView()
-                    } label: {
-                        Text("New here? Sign up")
+                    if openedFromSignUp {
+                        Button("New here? Sign up") { dismiss() }
+                            .buttonStyle(BTSecondaryButtonStyle())
+                    } else {
+                        NavigationLink {
+                            SignUpView(openedFromLogin: true)
+                        } label: {
+                            Text("New here? Sign up")
+                        }
+                        .buttonStyle(BTSecondaryButtonStyle())
                     }
-                    .buttonStyle(BTSecondaryButtonStyle())
                 }
                 .padding()
                 .btAppear(delay: 0.3)
@@ -127,12 +145,6 @@ struct LoginView: View {
             ToolbarItem(placement: .principal) {
                 Text("Brain Trace").font(.headline)
                     .foregroundStyle(Color.btInk)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink("Sign up") {
-                    SignUpView()
-                }
-                .foregroundStyle(Color.btPrimary)
             }
         }
     }

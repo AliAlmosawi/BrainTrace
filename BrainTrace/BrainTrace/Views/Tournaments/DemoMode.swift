@@ -86,8 +86,12 @@ struct DemoTimeControls: View {
                 control("Start now") {
                     store.reschedule(tournament, to: Date().addingTimeInterval(-1))
                 }
-                control("End now") {
-                    store.reschedule(tournament, to: Date().addingTimeInterval(-Double(tournament.durationMinutes) * 60 - 60))
+                control(tournament.hasStarted ? "Finish now" : "End now") {
+                    if tournament.hasStarted {
+                        store.finishNow(tournament)
+                    } else {
+                        store.reschedule(tournament, to: Date().addingTimeInterval(-Double(tournament.durationMinutes) * 60 - 60))
+                    }
                 }
             }
         }

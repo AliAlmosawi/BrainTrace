@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Integration: shown full screen from Play (Bot practice / AI Practice Match)
+/// Integration: shown full screen from Play (Practice / Guided practice)
 /// and from Profile → Settings (AI Coach). The flow keeps its own NavigationStack,
 /// and "Close" on the first screen dismisses it.
 struct PracticeFlowView: View {
@@ -19,9 +19,13 @@ struct PracticeFlowView: View {
         let settings = PlayerStore.shared.settings
         let floor = Difficulty(rawValue: min(max(settings.startingLevel, 1), 4)) ?? .easy
         let ceiling = Difficulty(rawValue: min(max(settings.ceilingLevel, 1), 4)) ?? .expert
+        // Feature 7: starts from this account's saved skill score (Logic first; the
+        // practice screen switches subject when the player picks another topic).
         _engine = StateObject(wrappedValue: AdaptiveDifficultyEngine(start: floor,
                                                                      floor: floor,
-                                                                     ceiling: max(floor, ceiling)))
+                                                                     ceiling: max(floor, ceiling),
+                                                                     subject: .logic,
+                                                                     store: LearningStore.shared))
         _path = State(initialValue: entry == .coach ? [.coach] : [])
         _startGuided = State(initialValue: entry == .guidedPractice)
     }
