@@ -67,6 +67,104 @@ struct DemoRoleSwitcher: View {
     }
 }
 
+// MARK: - Simulated players (try a tournament on your own)
+
+struct DemoSimulatedPlayers: View {
+    let tournament: Tournament
+    @Environment(TournamentStore.self) private var store
+    @State private var countText = "7"
+    @FocusState private var isTyping: Bool
+    @State private var message: String?
+
+    private var count: Int { Int(countText) ?? 0 }
+
+    private var simulated: Int { store.simulatedPlayerCount(in: tournament) }
+    private var canChange: Bool {
+        !tournament.hasStarted && (tournament.currentPhase == .upcoming || tournament.currentPhase == .lobbyOpen)
+    }
+    private var placesLeft: Int { max(0, tournament.capacity - tournament.participantCount) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("DEMO · SIMULATED PLAYERS")
+                .btFont(size: 10, weight: .bold)
+                .foregroundColor(.btPurpleText)
+
+            Text(simulated == 0
+                 ? "Fill the tournament with pretend players. They answer every round on their own (about 2–6 s a question, 40–90% right)."
+                 : "\(simulated) simulated \(simulated == 1 ? "player has" : "players have") joined. Switch the demo view to Player to join and play against them.")
+                .btFont(size: 12)
+                .foregroundColor(.btInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if canChange {
+                HStack(spacing: 8) {
+                    Text("How many?")
+                        .btFont(size: 13, weight: .semibold)
+                        .foregroundColor(.btPurpleText)
+                    TextField("7", text: $countText)
+                        .keyboardType(.numberPad)
+                        .focused($isTyping)
+                        .multilineTextAlignment(.center)
+                        .btFont(size: 15, weight: .semibold)
+                        .foregroundColor(.btInk)
+                        .frame(width: 70)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.btSurface))
+                        .onChange(of: countText) { _, new in
+                            let digits = String(new.filter(\.isNumber).prefix(3))
+                            if digits != new { countText = digits }
+                        }
+                    Text("\(placesLeft) \(placesLeft == 1 ? "place" : "places") left")
+                        .btFont(size: 11)
+                        .foregroundColor(.btMuted)
+                    Spacer(minLength: 0)
+                }
+
+                HStack(spacing: 8) {
+                    control(count > 0 ? "Add \(min(count, placesLeft))" : "Add", enabled: placesLeft > 0 && count > 0) {
+                        isTyping = false
+                        do {
+                            try store.addSimulatedPlayers(count, to: tournament)
+                            message = count > placesLeft ? "Only \(placesLeft) places were left, so \(placesLeft) were added." : nil
+                        } catch {
+                            message = (error as? LocalizedError)?.errorDescription ?? "Couldn't add players."
+                        }
+                    }
+                    control("Remove all", enabled: simulated > 0) {
+                        store.removeSimulatedPlayers(from: tournament)
+                    }
+                }
+            } else if simulated > 0 || tournament.hasStarted {
+                Text("Players can only be added before the tournament starts.")
+                    .btFont(size: 11)
+                    .foregroundColor(.btMuted)
+            }
+
+            if let message {
+                Text(message)
+                    .btFont(size: 11)
+                    .foregroundColor(.btDanger)
+            }
+        }
+        .btCard(fill: Color.btLavenderFill.opacity(0.6))
+    }
+
+    private func control(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .btFont(size: 12, weight: .semibold)
+                .foregroundColor(.btPurpleText)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.btSurface))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.5)
+    }
+}
+
 // MARK: - Time controls (so you don't wait hours to test a tournament)
 
 struct DemoTimeControls: View {

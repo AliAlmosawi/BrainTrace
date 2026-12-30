@@ -6,7 +6,7 @@
 //
 //  Admin: the tournament's question pool. Each round takes the next unused questions.
 //  Five types (multiple choice, true/false, fill in the blank, pick all, put in order),
-//  quick "Save & add another", duplicate, and import from the built-in question bank.
+//  quick "Save & add another" and duplicate. (Dec 2026: "From bank" import removed.)
 //
 
 import SwiftUI
@@ -18,7 +18,6 @@ struct QuestionManagerView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var editing: TournamentQuestion?
-    @State private var showImport = false
     @State private var editMode: EditMode = .inactive
     @State private var errorMessage: String?
 
@@ -45,23 +44,18 @@ struct QuestionManagerView: View {
 
                 questionList
 
-                HStack(spacing: 10) {
-                    Menu {
-                        ForEach(QuestionKind.allCases) { kind in
-                            Button { editing = .template(kind) } label: {
-                                Label(kind.title, systemImage: kind.icon)
-                            }
+                Menu {
+                    ForEach(QuestionKind.allCases) { kind in
+                        Button { editing = .template(kind) } label: {
+                            Label(kind.title, systemImage: kind.icon)
                         }
-                    } label: {
-                        Label("Add question", systemImage: "plus")
                     }
-                    .buttonStyle(BTButtonStyle())
-
-                    Button { showImport = true } label: {
-                        Label("From bank", systemImage: "tray.and.arrow.down")
-                    }
-                    .buttonStyle(BTButtonStyle(kind: .secondary))
+                } label: {
+                    Label("Add question", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(BTButtonStyle())
+                .frame(maxWidth: .infinity)
                 .disabled(isLocked)
                 .opacity(isLocked ? 0.4 : 1)
                 .padding(.horizontal, 20)
@@ -73,11 +67,6 @@ struct QuestionManagerView: View {
         .hostsTournaments()
         .sheet(item: $editing) { question in
             QuestionEditorView(tournamentID: tournamentID, question: question)
-        }
-        .sheet(isPresented: $showImport) {
-            if let t = tournament {
-                QuestionBankImportView(tournament: t)
-            }
         }
         .alert(
             "Something went wrong",
@@ -180,7 +169,7 @@ struct QuestionManagerView: View {
                 Text("No questions yet")
                     .font(.headline)
                     .foregroundColor(.btInk)
-                Text("Add your own, or import ready-made ones from the question bank.")
+                Text("Tap Add question and pick a type to write one.")
                     .font(.subheadline)
                     .foregroundColor(.btMuted)
                     .multilineTextAlignment(.center)
@@ -231,7 +220,10 @@ struct QuestionManagerView: View {
 // MARK: - Add / edit one question
 
 struct QuestionEditorView: View {
-    let tournamentID: UUID
+    /// The tournament to save into. nil while the tournament is still being created:
+    /// the checked question is handed to `onSave` instead (New tournament screen).
+    let tournamentID: UUID?
+    private let onSave: ((TournamentQuestion) -> Void)?
 
     @Environment(TournamentStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -243,6 +235,15 @@ struct QuestionEditorView: View {
 
     init(tournamentID: UUID, question: TournamentQuestion) {
         self.tournamentID = tournamentID
+        self.onSave = nil
+        _question = State(initialValue: question)
+        _isNew = State(initialValue: question.text.isEmpty)
+    }
+
+    /// For a tournament that doesn't exist yet.
+    init(question: TournamentQuestion, onSave: @escaping (TournamentQuestion) -> Void) {
+        self.tournamentID = nil
+        self.onSave = onSave
         _question = State(initialValue: question)
         _isNew = State(initialValue: question.text.isEmpty)
     }
@@ -514,136 +515,17 @@ struct QuestionEditorView: View {
 
     private func save(addAnother: Bool) {
         do {
-            try store.saveQuestion(question, in: tournamentID)
+            if let tournamentID {
+                try store.saveQuestion(question, in: tournamentID)
+            } else {
+                onSave?(try TournamentStore.validated(question))
+            }
             if addAnother {
                 savedCount += 1
                 question = .template(question.kind)     // same type, blank form
             } else {
                 dismiss()
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-}
-
-// MARK: - Import from the question bank
-
-struct QuestionBankImportView: View {
-    let tournament: Tournament
-
-    @Environment(TournamentStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var subject: QuizSubject
-    @State private var selected: Set<UUID> = []
-    @State private var asTrueFalse = false
-    @State private var errorMessage: String?
-
-    init(tournament: Tournament) {
-        self.tournament = tournament
-        _subject = State(initialValue: tournament.quizSubject)
-    }
-
-    /// Built-in questions for the subject, minus ones already in this tournament.
-    private var available: [Question] {
-        let existing = Set(tournament.questions.map { $0.text.lowercased() })
-        return (QuestionBank.bySubject[subject] ?? []).filter { !existing.contains($0.text.lowercased()) }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Picker("Subject", selection: $subject) {
-                        ForEach(QuizSubject.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Toggle("Turn into true or false", isOn: $asTrueFalse)
-                    HStack {
-                        Button("Pick 5 at random") { pickRandom(5) }
-                        Spacer()
-                        Button(selected.isEmpty ? "Select all" : "Clear") {
-                            selected = selected.isEmpty ? Set(available.map(\.id)) : []
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                } footer: {
-                    Text(asTrueFalse ? "Each question becomes a statement using one of its answers; about half are true."
-                                     : "Imported as multiple choice with their explanations. You can edit them afterwards.")
-                }
-                .listRowBackground(Color.btSurface)
-
-                Section("\(available.count) available") {
-                    ForEach(available) { q in
-                        Button {
-                            if selected.contains(q.id) { selected.remove(q.id) } else { selected.insert(q.id) }
-                        } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: selected.contains(q.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(.btTealText)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(q.text)
-                                        .btFont(size: 14, weight: .semibold)
-                                        .foregroundColor(.btInk)
-                                    Text("Answer: \(q.options.indices.contains(q.correctIndex) ? q.options[q.correctIndex] : "?")")
-                                        .btFont(size: 12)
-                                        .foregroundColor(.btMuted)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .listRowBackground(Color.btSurface)
-            }
-            .btListStyle()
-            .navigationTitle("Question bank")
-            .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: subject) { selected = [] }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add \(selected.count)", action: add)
-                        .disabled(selected.isEmpty)
-                }
-            }
-            .alert("Couldn't add", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
-            }
-        }
-        .tint(.btTealText)
-    }
-
-    private func pickRandom(_ count: Int) {
-        selected = Set(available.shuffled().prefix(count).map(\.id))
-    }
-
-    private func add() {
-        let picked = available.filter { selected.contains($0.id) }
-        let converted = picked.map { q -> TournamentQuestion in
-            if asTrueFalse, q.options.count >= 2 {
-                // Half the statements use the right answer (true), half a wrong one (false).
-                let useRight = Bool.random()
-                let wrong = q.options.indices.filter { $0 != q.correctIndex }
-                let shown = useRight ? q.correctIndex : (wrong.randomElement() ?? q.correctIndex)
-                let right = shown == q.correctIndex
-                return TournamentQuestion(kind: .trueFalse,
-                                          text: "\(q.text)\nAnswer: “\(q.options[shown])”",
-                                          options: ["True", "False"],
-                                          correctIndex: right ? 0 : 1,
-                                          explanationTitle: right ? "That's right" : "The answer is “\(q.options[q.correctIndex])”",
-                                          explanation: q.explanation)
-            }
-            return TournamentQuestion(kind: .multipleChoice, text: q.text, options: q.options,
-                                      correctIndex: q.correctIndex, explanation: q.explanation)
-        }
-        do {
-            try store.addQuestions(converted, to: tournament.id)
-            dismiss()
         } catch {
             errorMessage = error.localizedDescription
         }

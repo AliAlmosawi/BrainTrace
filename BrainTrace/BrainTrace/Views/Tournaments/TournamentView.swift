@@ -34,6 +34,7 @@ struct TournamentView: View {
     @State private var selectedFilter: TournamentFilter = .upcoming
     @State private var selectedID: UUID?
     @State private var showNewTournament = false
+    @State private var completedFilters = CompletedFilters()
     @Environment(\.dismiss) private var dismiss
     /// true when pushed from another screen (Testing dashboard); the tab version has no back arrow.
     var showsBack = false
@@ -47,11 +48,21 @@ struct TournamentView: View {
         case .upcoming:
             return all.filter { [.upcoming, .lobbyOpen, .live].contains($0.currentPhase) }
         case .myEvents:
-            // Admins "host" everything for now; players see what they joined.
-            return all.filter { isAdmin || store.isJoined($0) }
+            // Admins see the tournaments they created; players see what they joined.
+            if isAdmin {
+                guard let me = store.currentUserID else { return [] }
+                return all.filter { $0.createdByID == me }
+            }
+            return all.filter { store.isJoined($0) }
         case .completed:
-            return Array(all.filter { $0.currentPhase == .ended }.reversed())
+            return completedFilters.apply(to: all) { isMine($0) }
         }
+    }
+
+    /// "Made by me" for admins, "Joined" for players.
+    private func isMine(_ tournament: Tournament) -> Bool {
+        if isAdmin { return store.currentUserID.map { tournament.createdByID == $0 } ?? false }
+        return store.isJoined(tournament)
     }
 
     // The soonest upcoming tournament becomes the big dark card.
@@ -82,6 +93,11 @@ struct TournamentView: View {
                                 .buttonStyle(BTButtonStyle())
                         }
                         filterChips
+                        if selectedFilter == .completed {
+                            CompletedFilterBar(filters: $completedFilters,
+                                               resultCount: filtered.count,
+                                               mineTitle: isAdmin ? "Made by me" : "Joined")
+                        }
                         content
                     }
                     .btReadableWidth()
@@ -137,11 +153,13 @@ struct TournamentView: View {
             Image(systemName: "trophy")
                 .btFont(size: 36)
                 .foregroundColor(.btTealText)
-            Text("No tournaments here yet")
+            let searching = selectedFilter == .completed && completedFilters.isActive
+            Text(searching ? "No matches" : "No tournaments here yet")
                 .font(.headline)
                 .foregroundColor(.btInk)
-            Text(isAdmin ? "Tap New tournament to create the first one."
-                         : "Check back soon for new challenges.")
+            Text(searching ? "Try another search or tap Reset."
+                 : isAdmin ? "Tap New tournament to create the first one."
+                           : "Check back soon for new challenges.")
                 .font(.subheadline)
                 .foregroundColor(.btMuted)
         }

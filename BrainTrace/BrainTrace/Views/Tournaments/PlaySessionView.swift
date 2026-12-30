@@ -42,6 +42,7 @@ struct PlaySessionView: View {
             }
         }
         .announcesNewBadges()      // Feature 10: badges unlocked by the tournament
+        .hostsTournaments()        // moves rounds on (admins, or simulated players in Testing mode)
         .sheet(isPresented: $showBracket) {
             BracketView(tournamentID: tournamentID)
         }
@@ -90,6 +91,8 @@ struct PlaySessionView: View {
             if let round = openRound(t, number), let q = currentQuestion(t, round) {
                 let play = store.roundPlay(in: t.id, round: number)
                 FeedbackStage(tournament: t, question: q, response: play.responses[q.id],
+                              points: store.points(for: q, in: t, round: number),
+                              roundPoints: store.score(of: store.currentUserID ?? "", in: round, of: t).points,
                               number: play.currentIndex + 1, total: round.questionIDs.count,
                               onContinue: { next(t, round) })
             } else {
@@ -160,41 +163,48 @@ struct PlaySessionView: View {
                        onLeave: { showLeave = true })
 
         case .upcoming(let round, let group):
+            // Through from the last round: celebrate that win first.
+            if let previous = t.rounds.first(where: { $0.number == round.number - 1 }),
+               let won = previous.group(of: store.currentUserID ?? "") {
+                GroupWinCard(tournament: t, round: previous, group: won,
+                             nextText: "Next up: \(t.roundName(round).lowercased()) in \(clockText(Int(round.startedAt.timeIntervalSince(now).rounded(.up))))")
+            }
             roundIntro(t, round, group,
                        headline: "\(t.roundName(round)) starts in \(clockText(Int(round.startedAt.timeIntervalSince(now).rounded(.up))))",
                        detail: round.number == 1 ? "You've been drawn into a group. Get ready!"
-                                                 : "You made it through! Here's your next group.")
+                                                 : "Here's your next group.")
+            miniBracket(t)
 
         case .playing(let round, let group):
             let started = !store.roundPlay(in: t.id, round: round.number).responses.isEmpty
             roundIntro(t, round, group,
                        headline: "\(t.roundName(round)) · your group",
-                       detail: "Answer \(round.questionIDs.count) questions. Most correct goes through; ties go to the fastest. Closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now))))).")
+                       detail: "Win this match to move up the bracket. Lose and you're eliminated. Answer \(round.questionIDs.count) questions: right and fast scores best. Closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now))))).")
             Button(started ? "Continue round" : "Start \(t.roundName(round).lowercased())") { play(t, round) }
                 .buttonStyle(BTButtonStyle())
 
         case .waitingForGroup(let round, let group):
-            let score = store.score(of: store.currentUserID ?? "", in: round, of: t)
-            message(icon: "hourglass",
-                    title: "You scored \(score.correct) of \(round.questionIDs.count)",
-                    text: "Waiting for the rest of your group. The round closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now))))) at the latest.")
+            WaitingForGroupCard(tournament: t, round: round, group: group, now: now)
             GroupCard(tournament: t, round: round, group: group, title: "Your group · live")
-            bracketButton
+            OtherGroupsSection(tournament: t, round: round)
+            miniBracket(t)
 
         case .advanced(let round):
-            message(icon: "arrow.up.right.circle.fill",
-                    title: "You won your group in \(t.roundName(round).lowercased())!",
-                    text: "The next round is being drawn. Stay here.")
-            bracketButton
+            if let group = round.group(of: store.currentUserID ?? "") {
+                GroupWinCard(tournament: t, round: round, group: group,
+                             nextText: "The next round is being drawn. Stay here.")
+            }
+            miniBracket(t)
 
         case .eliminated(let round, let place):
-            message(icon: "flag",
-                    title: "Knocked out in \(t.roundName(round).lowercased())",
-                    text: "You're \(ordinal(place)) of \(t.bracketPlayerIDs.count) so far. Your final place is set when the tournament ends.")
             if let group = round.group(of: store.currentUserID ?? "") {
+                KnockoutCard(tournament: t, round: round, group: group, place: place)
                 GroupCard(tournament: t, round: round, group: group, title: "Your group")
             }
-            bracketButton
+            if !t.isComplete, let live = t.openRound {
+                OtherGroupsSection(tournament: t, round: live)
+            }
+            miniBracket(t)
             Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
                 .onAppear { TournamentHistory.recordIfFinished(t, store: store, player: player) }
 
@@ -209,6 +219,25 @@ struct PlaySessionView: View {
     private var bracketButton: some View {
         Button("View bracket") { showBracket = true }
             .buttonStyle(BTButtonStyle(kind: .secondary))
+    }
+
+    /// The branches, small enough to scroll around in place; tap to open the full bracket.
+    private func miniBracket(_ t: Tournament) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Bracket")
+                    .btFont(size: 17, weight: .semibold)
+                    .foregroundColor(.btInk)
+                Spacer()
+                Button("Full screen") { showBracket = true }
+                    .btFont(size: 13, weight: .semibold)
+                    .foregroundColor(.btTealText)
+            }
+            BracketTreeView(tournament: t)
+                .frame(height: 300)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.btSurface.opacity(0.6)))
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+        }
     }
 
     @ViewBuilder
@@ -374,8 +403,9 @@ private struct LobbyStage: View {
                 Group {
                     Text("• You're drawn at random into \(tournament.groupSize == 2 ? "a 1-on-1 duel" : "a group of \(tournament.groupSize)").")
                     Text("• Everyone in the group answers the same \(tournament.questionsPerRound) questions.")
-                    Text("• Most correct goes through; ties go to the fastest.")
-                    Text("• Rounds continue until the final decides 1st, 2nd and 3rd.")
+                    Text("• Only the group winner moves up the bracket. Everyone else is eliminated.")
+                    Text("• The match is decided on score: up to 100 a question, more for faster right answers.")
+                    Text("• Keep winning until the final crowns the champion.")
                 }
                 .btFont(size: 12)
                 .foregroundColor(.btMuted)
@@ -535,11 +565,34 @@ private struct FeedbackStage: View {
     let tournament: Tournament
     let question: TournamentQuestion
     let response: QuestionResponse?
+    let points: Int
+    let roundPoints: Int
     let number: Int
     let total: Int
     let onContinue: () -> Void
 
     private var isCorrect: Bool { question.isCorrect(response) }
+
+    /// "+87 points" with the running total for the round.
+    private var pointsBanner: some View {
+        HStack(spacing: 12) {
+            Text(isCorrect ? "+\(points)" : "+0")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(isCorrect ? .btTealText : .btMuted)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isCorrect ? (points >= 90 ? "Lightning fast!" : points >= 70 ? "Quick answer" : "Got there!")
+                               : "No points this time")
+                    .btFont(size: 14, weight: .semibold)
+                    .foregroundColor(.btInk)
+                Text("\(roundPoints) points this round")
+                    .btFont(size: 12)
+                    .foregroundColor(.btMuted)
+            }
+            Spacer()
+        }
+        .btCard(fill: isCorrect ? .btMintFill : .btSurface)
+    }
 
     private var headline: String {
         if isCorrect { return "Correct!" }
@@ -551,6 +604,8 @@ private struct FeedbackStage: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     StageTitle(title: headline, subtitle: "\(tournament.title) · Question \(number) of \(total)")
+
+                    pointsBanner
 
                     TournamentQuestionText(question: question, size: 18)
 
@@ -606,19 +661,25 @@ private struct FinalResultsStage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if yourPlace == 1 {
+                ChampionHero(tournament: tournament)
+            }
+
             BadgePill(text: "FINAL STANDINGS", style: .mint)
 
             PodiumView(standings: standings)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(yourPlace == 1 ? "You won the tournament!" : "You finished \(ordinal(yourPlace))")
-                    .btFont(size: 20, weight: .semibold)
-                    .foregroundColor(.btInk)
-                Text("out of \(standings.count) players")
-                    .btFont(size: 12)
-                    .foregroundColor(.btMuted)
+            if yourPlace != 1, let you = standings.first(where: \.isYou) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(you.resultText)
+                        .btFont(size: 20, weight: .semibold)
+                        .foregroundColor(.btInk)
+                    Text("You finished \(you.placeText) out of \(standings.count) players")
+                        .btFont(size: 12)
+                        .foregroundColor(.btMuted)
+                }
+                .btCard(fill: yourPlace <= 3 ? .btLavenderFill : .btSurface)
             }
-            .btCard(fill: yourPlace <= 3 ? .btLavenderFill : .btSurface)
 
             StandingsList(standings: standings)
         }
@@ -657,7 +718,8 @@ struct PodiumView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
-            Text(ordinal(Int(medal) ?? 0))
+            // Shared places in a knockout (e.g. two semi-final losers are both "3rd–4th").
+            Text(standing?.placeText ?? ordinal(Int(medal) ?? 0))
                 .btFont(size: 16, weight: .bold)
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
@@ -682,29 +744,38 @@ struct StandingsList: View {
                 .foregroundColor(.btInk)
             ForEach(standings) { standing in
                 HStack(spacing: 12) {
-                    Text(ordinal(standing.rank))
+                    Text(standing.placeText)
                         .btFont(size: 12, weight: .semibold)
-                        .foregroundColor(standing.rank <= 3 ? .btWarmText : .btMuted)
-                        .frame(width: 36, alignment: .leading)
+                        .foregroundColor(standing.rank <= 3 && !standing.isStillIn ? .btWarmText : .btMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: 58, alignment: .leading)
                     InitialsAvatar(name: standing.name)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(standing.name)
                             .btFont(size: 14, weight: standing.isYou ? .bold : .semibold)
                             .foregroundColor(.btInk)
-                        Text(standing.isStillIn ? "Still in · round \(standing.roundReached)"
-                             : "Reached round \(standing.roundReached) · \(standing.correct)/\(standing.answered) correct")
+                        Text(standing.resultText)
                             .btFont(size: 11)
                             .foregroundColor(.btMuted)
                     }
                     Spacer()
-                    Text(standing.points.formatted())
-                        .btFont(size: 13, weight: .semibold)
-                        .monospacedDigit()
-                        .foregroundColor(.btInk)
+                    resultIcon(standing)
                 }
                 .accessibilityElement(children: .combine)
             }
         }
         .btCard()
+    }
+
+    @ViewBuilder
+    private func resultIcon(_ standing: Standing) -> some View {
+        if standing.resultText == "Champion" {
+            Image(systemName: "trophy.fill").foregroundColor(.btWarm)
+        } else if standing.isStillIn {
+            Image(systemName: "arrow.up.right.circle.fill").foregroundColor(.btButtonGreen)
+        } else {
+            Image(systemName: "xmark.circle").foregroundColor(.btMuted.opacity(0.6))
+        }
     }
 }

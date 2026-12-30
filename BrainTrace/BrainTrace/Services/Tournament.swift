@@ -253,11 +253,12 @@ struct Tournament: Identifiable, Codable {
     var rounds: [TournamentRound] = []
     var isComplete = false                  // the final group has been decided
     var removedPlayerIDs: [String] = []     // taken off the list by the admin before the start
+    var createdByID: String = ""            // account of the admin who made it ("" for older tournaments)
 
     enum CodingKeys: String, CodingKey {
         case id, title, summary, sdg, topic, subject, minLevel, maxLevel, secondsPerQuestion
         case capacity, participantCount, startsAt, durationMinutes, inviteCode, isCancelled, questions
-        case groupSize, questionsPerRound, rounds, isComplete, removedPlayerIDs
+        case groupSize, questionsPerRound, rounds, isComplete, removedPlayerIDs, createdByID
     }
 }
 
@@ -286,6 +287,7 @@ extension Tournament {
         rounds = try c.decodeIfPresent([TournamentRound].self, forKey: .rounds) ?? []
         isComplete = try c.decodeIfPresent(Bool.self, forKey: .isComplete) ?? false
         removedPlayerIDs = try c.decodeIfPresent([String].self, forKey: .removedPlayerIDs) ?? []
+        createdByID = try c.decodeIfPresent(String.self, forKey: .createdByID) ?? ""
     }
 }
 
@@ -333,27 +335,44 @@ extension Tournament {
     var roundSeconds: Int { questionsPerRound * (secondsPerQuestion + 8) + 20 }
 
     var formatLine: String {
-        groupSize == 2 ? "1-on-1 duels · winner advances" : "Groups of \(groupSize) · top player advances"
+        groupSize == 2 ? "1-on-1 knockout · winner advances" : "Groups of \(groupSize) · winner advances, the rest are eliminated"
     }
 }
 
-/// Random draw: shuffles the players into groups that differ in size by at most one.
-/// A group of one is a bye (that player goes straight through).
+/// Round 1: shuffles the players into groups that differ in size by at most one.
+/// Later rounds keep the bracket order, so neighbouring groups' winners meet next
+/// (that's what makes the branches). A group of one is a bye (goes straight through).
 enum BracketDraw {
-    static func groups(for playerIDs: [String], size: Int) -> [MatchGroup] {
+    static func groups(for playerIDs: [String], size: Int, keepOrder: Bool = false) -> [MatchGroup] {
         guard !playerIDs.isEmpty else { return [] }
+        let ordered = keepOrder ? playerIDs : playerIDs.shuffled()
+        return chunks(count: ordered.count, size: size).map { indices in
+            MatchGroup(playerIDs: indices.map { ordered[$0] })
+        }
+    }
+
+    /// Splits 0..<count into back-to-back runs of nearly equal size (bigger runs first).
+    static func chunks(count: Int, size: Int) -> [[Int]] {
+        guard count > 0 else { return [] }
         let size = min(4, max(2, size))
-        let shuffled = playerIDs.shuffled()
-        let count = (shuffled.count + size - 1) / size
-        var buckets = Array(repeating: [String](), count: max(1, count))
-        for (i, id) in shuffled.enumerated() { buckets[i % buckets.count].append(id) }
-        return buckets.map { MatchGroup(playerIDs: $0) }
+        let buckets = max(1, (count + size - 1) / size)
+        let base = count / buckets, extra = count % buckets
+        var result: [[Int]] = [], start = 0
+        for b in 0..<buckets {
+            let length = base + (b < extra ? 1 : 0)
+            result.append(Array(start..<(start + length)))
+            start += length
+        }
+        return result
     }
 }
 
 // MARK: - Time and display helpers
 
 extension Tournament {
+    /// The most players one tournament can take.
+    static let maxCapacity = 256
+
     var questionCount: Int { questions.count }
     var isFull: Bool { participantCount >= capacity }
     var endsAt: Date { startsAt.addingTimeInterval(Double(durationMinutes) * 60) }
@@ -448,20 +467,57 @@ struct RoundPlay: Codable {
     var isFinished = false
 }
 
-/// How a player did in one round. Ranks by correct answers, then speed.
+/// How a player did in one round. Ranks by points (correct and fast), then correct, then speed.
 struct RoundScore {
     var correct = 0
     var answered = 0
     var seconds = 0.0
+    var points = 0
     var isFinished = false
 }
 
+extension TournamentQuestion {
+    /// Each question is worth up to 100 points: 100 for an instant right answer, sliding
+    /// down to 50 at the last second. Wrong or no answer: 0.
+    static let maxPoints = 100
+
+    static func points(correct: Bool, seconds: Double, limit: Double) -> Int {
+        guard correct else { return 0 }
+        let used = min(max(seconds, 0), max(limit, 1)) / max(limit, 1)
+        return Int((Double(maxPoints) * (1 - 0.5 * used)).rounded())
+    }
+}
+
 struct TournamentNotice: Identifiable, Codable {
-    var id = UUID()
+    enum Kind: String, Codable { case cancelled, started, rescheduled }
+
+    var tournamentID: UUID
+    var kind: Kind
     var tournamentTitle: String
     var message: String
+    /// For `.rescheduled`: the schedule being acknowledged.
+    var scheduleKey: String?
     var date = Date()
     var seen = false
+
+    /// Stable, and different for each event (a second reschedule is a new pop-up).
+    var id: String { "\(tournamentID.uuidString).\(kind.rawValue).\(scheduleKey ?? "")" }
+
+    var heading: String {
+        switch kind {
+        case .cancelled: "Tournament cancelled"
+        case .started: "Tournament started"
+        case .rescheduled: "Schedule changed"
+        }
+    }
+
+    var icon: String {
+        switch kind {
+        case .cancelled: "xmark.octagon"
+        case .started: "flag.checkered"
+        case .rescheduled: "calendar.badge.clock"
+        }
+    }
 }
 
 /// A player's final (or current) place in the tournament.
@@ -474,8 +530,14 @@ struct Standing: Identifiable {
     let roundReached: Int
     let isStillIn: Bool
     let isYou: Bool
+    /// Match points summed over rounds (only used to order players inside a shared place).
+    var points: Int = 0
+    /// Knockout place: "1st", "2nd" for the final; players out in the same round share
+    /// a place, e.g. "5th–8th". "–" while still in.
+    var placeText: String = ""
+    /// "Champion", "Runner-up", "Out in semi-final", "Still in · final"…
+    var resultText: String = ""
     var id: String { playerID }
-    var points: Int { correct * 100 }
 }
 
 struct TournamentResults {
@@ -503,6 +565,9 @@ func ordinal(_ n: Int) -> String {
 extension Tournament {
     /// Maps the tournament's subject onto the four mastery subjects (Feature 10).
     var quizSubject: QuizSubject { QuizSubject(rawValue: subject) ?? .logic }
+
+    /// true for an "Others" tournament whose subject is a typed topic (e.g. "Football").
+    var isCustomSubject: Bool { QuizSubject(rawValue: subject) == nil }
 
     /// Middle of the level range, on the 1–4 difficulty scale used by match history.
     var difficultyLevel: Int { min(4, max(1, (minLevel + maxLevel) / 2)) }
