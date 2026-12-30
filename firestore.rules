@@ -1,0 +1,122 @@
+rules_version = '2';
+
+// BrainTrace · Firestore security rules
+// Paste into Firebase console → Firestore Database → Rules → Publish.
+// Admins are accounts with the custom claim { admin: true } (AuthService reads the same claim).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isMe(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    // Feature 15: suspended players can still read, but can't post anything new.
+    function notSuspended() {
+      return !exists(/databases/$(database)/documents/suspensions/$(request.auth.uid));
+    }
+    function changes() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // A4 · Cloud Progress Sync: each player's own progress.
+    match /progress/{uid} {
+      allow read, write: if isMe(uid);
+    }
+
+    // Unique handles: handles/{lowercase handle} = { uid, handle, updatedAt }.
+    match /handles/{handle} {
+      allow read: if signedIn();
+      allow create: if isMe(request.resource.data.uid);
+      allow update: if isMe(resource.data.uid) && request.resource.data.uid == resource.data.uid;
+      allow delete: if isMe(resource.data.uid);
+    }
+
+    // Rankings: everyone reads, each player writes only their own row.
+    match /leaderboard/{uid} {
+      allow read: if signedIn();
+      allow write: if isMe(uid) && notSuspended();
+    }
+
+    // Quiz rooms (Feature 5), quick play and the room tie-breaker (Feature 9).
+    match /rooms/{code} {
+      allow read: if signedIn();
+
+      // The host creates the room with only themselves inside, in the lobby.
+      allow create: if signedIn() && notSuspended()
+        && request.resource.data.hostID == request.auth.uid
+        && request.resource.data.status == 'lobby'
+        && request.resource.data.players.keys().hasOnly([request.auth.uid]);
+
+      allow update: if signedIn() && (
+        // A player changes only their own entry (join, ready, answers, finished,
+        // tie-breaker vote/answers, next room, or leaving the lobby).
+        (changes().hasOnly(['players'])
+          && request.resource.data.players.diff(resource.data.players)
+               .affectedKeys().hasOnly([request.auth.uid])
+          && (request.auth.uid in resource.data.players
+              // Joining: lobby only, not full, not suspended.
+              || (resource.data.status == 'lobby'
+                  && notSuspended()
+                  && request.resource.data.players.size() <= resource.data.capacity)))
+        ||
+        // The host starts or closes the room.
+        (resource.data.hostID == request.auth.uid
+          && changes().hasOnly(['status', 'startedAt', 'closedAt'])
+          && request.resource.data.status in ['playing', 'closed'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Feature 14 · Question reports and quizzes waiting for review.
+    match /reviewQueue/{id} {
+      // Admins see everything; players see their own (quiz decisions).
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.submittedBy == request.auth.uid);
+
+      allow create: if signedIn() && notSuspended()
+        && request.resource.data.submittedBy == request.auth.uid
+        && request.resource.data.status == 'open';
+
+      // Sending your own quiz again after changes puts it back in the queue.
+      allow update: if isAdmin()
+        || (signedIn() && notSuspended()
+            && resource.data.submittedBy == request.auth.uid
+            && request.resource.data.submittedBy == request.auth.uid
+            && request.resource.data.status == 'open');
+
+      allow delete: if isAdmin();
+    }
+
+    // Approved questions used in rooms and bot practice.
+    match /questionBank/{key} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Feature 15 · appConfig/subjects = { closed: [...] }.
+    match /appConfig/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Feature 15 · Suspensions: a player can see their own; only admins change them,
+    // and an admin can't suspend themselves.
+    match /suspensions/{uid} {
+      allow read: if isMe(uid) || isAdmin();
+      allow write: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Tournaments: everyone reads, only admins create or edit.
+    match /tournaments/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Each player's tournament joins and answers.
+    match /tournamentPlayers/{uid} {
+      allow read: if signedIn();
+      allow write: if isMe(uid) && notSuspended();
+    }
+
+    // Anything not listed above is closed.
+  }
+}
