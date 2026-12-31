@@ -162,9 +162,9 @@ struct ReviewItem: Identifiable {
         quizID = data["quizID"] as? String
     }
 
-    /// "Logic · Level 2 · Room BT7K2P"
+    /// "Logic · Medium · Room BT7K2P"
     var metaLine: String {
-        [subject, "Level \(level)", source].filter { !$0.isEmpty }.joined(separator: " · ")
+        [subject, Difficulty.title(for: level), source].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var kindLabel: String {
@@ -172,5 +172,78 @@ struct ReviewItem: Identifiable {
         case .report: "Reported · \(reason?.shortLabel ?? "Other")"
         case .quiz:   "Quiz · \(questions.count) question\(questions.count == 1 ? "" : "s")"
         }
+    }
+
+    /// Reports of exactly the same question (same quiz, wording, answers and marked answer)
+    /// share this ID. A quiz is always on its own.
+    var groupID: String {
+        guard kind == .report, let question = questions.first else { return id }
+        return ([quizID ?? "", question.text, String(question.correctIndex)] + question.options)
+            .joined(separator: "\u{1F}")
+    }
+}
+
+/// One card in the admin queue: a quiz, or every open report of the same question.
+struct ReviewGroup: Identifiable {
+    let id: String
+    /// Oldest first, never empty.
+    private(set) var items: [ReviewItem]
+
+    init(_ first: ReviewItem) {
+        id = first.groupID
+        items = [first]
+    }
+
+    /// Puts reports of the same question together, keeping the order of `items`.
+    static func grouping(_ items: [ReviewItem]) -> [ReviewGroup] {
+        var groups: [ReviewGroup] = []
+        var positions: [String: Int] = [:]
+        for item in items {
+            if let position = positions[item.groupID] {
+                groups[position].items.append(item)
+            } else {
+                positions[item.groupID] = groups.count
+                groups.append(ReviewGroup(item))
+            }
+        }
+        return groups
+    }
+
+    /// The oldest one: it stands for the whole group.
+    var lead: ReviewItem { items[0] }
+    var isReport: Bool { lead.kind == .report }
+    var playerCount: Int { Set(items.map(\.submittedBy)).count }
+
+    /// "Reported by 10 players"
+    var reportedByText: String {
+        "Reported by \(playerCount) player\(playerCount == 1 ? "" : "s")"
+    }
+
+    /// Why players reported it, most common reason first.
+    var reasons: [(reason: ReportReason, count: Int)] {
+        Dictionary(grouping: items, by: { $0.reason ?? .other })
+            .map { (reason: $0.key, count: $0.value.count) }
+            .sorted { $0.count == $1.count ? $0.reason.rawValue < $1.reason.rawValue : $0.count > $1.count }
+    }
+
+    /// "Wrong answer 6 · Typo 4", or just "Wrong answer" when everyone gave the same reason.
+    var reasonsText: String {
+        let reasons = self.reasons
+        guard reasons.count > 1 else { return reasons.first?.reason.shortLabel ?? "Other" }
+        return reasons.map { "\($0.reason.shortLabel) \($0.count)" }.joined(separator: " · ")
+    }
+
+    /// Subject and difficulty, plus where it came from when that's the same for everyone.
+    var metaLine: String {
+        guard Set(items.map(\.source)).count > 1 else { return lead.metaLine }
+        return [lead.subject, Difficulty.title(for: lead.level)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The reported question's key in the game. A report can carry a key made from the current
+    /// wording instead of the original one, so a key that differs from the wording wins.
+    var questionKey: String? {
+        guard let text = lead.questions.first?.text else { return lead.questionKey }
+        let keys = items.compactMap(\.questionKey)
+        return keys.first { $0 != QuestionKey.make(text) } ?? keys.first
     }
 }

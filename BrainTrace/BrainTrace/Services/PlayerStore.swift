@@ -56,10 +56,15 @@ final class PlayerStore {
 
     /// A4 · Cloud Progress Sync: what Settings shows about the cloud copy.
     var cloudStatus: CloudSyncStatus = .off {
-        didSet { if cloudStatus != .syncing { hasCloudAnswer = true } }
+        didSet {
+            if cloudStatus != .syncing { hasCloudAnswer = true }
+            if case .synced = cloudStatus { hasSynced = true }
+        }
     }
     /// true once the cloud copy has been checked (or can't be) since signing in.
     @ObservationIgnored private var hasCloudAnswer = false
+    /// true once this phone really has the account's cloud copy.
+    @ObservationIgnored private var hasSynced = false
 
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var settingsSavedAt: Date?
@@ -78,6 +83,7 @@ final class PlayerStore {
         userID = id
         load()
         hasCloudAnswer = false
+        hasSynced = false
         cloud?.start(userID: id)
     }
 
@@ -105,16 +111,16 @@ final class PlayerStore {
         settingsSavedAt = merged.settingsSavedAt
         matches = merged.matches
         isLoading = false
-        if let showcase = merged.showcase, merged.showcaseSavedAt != ShowcaseStorage.savedAt() {
+        if let showcase = merged.showcase, merged.showcaseSavedAt != ShowcaseStorage.savedAt() || showcase != ShowcaseStorage.load() {
             ShowcaseStorage.save(showcase, savedAt: merged.showcaseSavedAt, syncs: false)
         }
-        if let quizzes = merged.quizzes, merged.quizzesSavedAt != QuizStore.shared.savedAt {
+        if let quizzes = merged.quizzes, merged.quizzesSavedAt != QuizStore.shared.savedAt || quizzes != QuizStore.shared.quizzes {
             QuizStore.shared.applyCloud(quizzes, savedAt: merged.quizzesSavedAt)
         }
-        if let friends = merged.friends, merged.friendsSavedAt != FriendStore.shared.savedAt {
+        if let friends = merged.friends, merged.friendsSavedAt != FriendStore.shared.savedAt || friends != FriendStore.shared.friends {
             FriendStore.shared.applyCloud(friends, savedAt: merged.friendsSavedAt)
         }
-        if let learning = merged.learning, merged.learningSavedAt != LearningStore.shared.savedAt {
+        if let learning = merged.learning, merged.learningSavedAt != LearningStore.shared.savedAt || learning != LearningStore.shared.profile {
             LearningStore.shared.applyCloud(learning, savedAt: merged.learningSavedAt)
         }
         saveOnPhone()
@@ -138,11 +144,15 @@ final class PlayerStore {
 
     /// Waits (up to `timeout`) until the cloud copy has been checked after signing in,
     /// so nothing on a new phone is saved over the account's real settings.
-    func waitForCloud(timeout: Duration = .seconds(5)) async {
+    /// Returns false if the cloud copy couldn't be read.
+    @discardableResult
+    func waitForCloud(timeout: Duration = .seconds(5)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !hasCloudAnswer && ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { break }
         }
+        return hasSynced
     }
 
     /// Adds a finished match. Ignored when nobody is signed in.

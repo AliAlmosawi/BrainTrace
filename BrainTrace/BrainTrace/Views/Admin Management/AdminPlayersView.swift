@@ -231,7 +231,7 @@ private struct PlayerActionSheet: View {
                 .btTextFieldStyle()
 
             Button(role: .destructive) { confirmSuspend = true } label: {
-                if isSaving { ProgressView().tint(.white) } else { Text("Suspend player") }
+                if isSaving { ProgressView().tint(.btActionInk) } else { Text("Suspend player") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(isSaving || reason == nil)
@@ -269,7 +269,7 @@ private struct PlayerActionSheet: View {
             }
 
             Button { confirmReinstate = true } label: {
-                if isSaving { ProgressView().tint(.white) } else { Text("Reinstate player") }
+                if isSaving { ProgressView().tint(.btActionInk) } else { Text("Reinstate player") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(isSaving)

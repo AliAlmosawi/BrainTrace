@@ -234,7 +234,8 @@ struct BotPracticeView: View {
                 Text(question.text)
                     .btFont(size: 18, weight: .medium)
                     .foregroundStyle(Color.btTextDark)
-                    .practiceCard(Color.btSurface, radius: 18)
+                    .practiceCard(Color.btSurface, radius: 24)
+                    .btMascotOnTop()
             }
 
             // Guided practice shows the hint card; the normal match opens the coach sheet
@@ -360,7 +361,10 @@ struct BotPracticeView: View {
             skillChangeLine(correct: correct)
 
             ReportQuestionButton {
-                reportTarget = ReportTarget(question: ReviewQuestion(question),
+                // Which question of the game this is, so fixing it again replaces the earlier fix.
+                var reported = ReviewQuestion(question)
+                reported.sourceKey = questionKey.isEmpty ? nil : questionKey
+                reportTarget = ReportTarget(question: reported,
                                             subject: subject.rawValue,   // the subject being practised
                                             level: question.difficulty.rawValue,
                                             source: "Practice")
@@ -531,7 +535,7 @@ struct BotPracticeView: View {
 
     // MARK: - Helpers
     private var levelChipText: String {
-        "UNRANKED · NO TIMER · LEVEL \(question.difficulty.rawValue)"
+        "UNRANKED · NO TIMER · \(question.difficulty.title.uppercased())"
     }
 
     private func letter(_ i: Int) -> String {
@@ -627,7 +631,11 @@ struct BotPracticeView: View {
             isReview = true
             reviewsThisRun += 1
         }
-        let unseen: [PooledQuestion] = fresh.filter { learning.memory(for: $0.key) == nil }
+        // New questions stay inside the player's own limits (unless the subject has none there).
+        let limits = engine.floor.rawValue...engine.ceiling.rawValue
+        let inLimits = fresh.filter { limits.contains($0.level) }
+        let choices = inLimits.isEmpty ? fresh : inLimits
+        let unseen: [PooledQuestion] = choices.filter { learning.memory(for: $0.key) == nil }
         if pick == nil {
             pick = unseen.filter { $0.level == target }.randomElement()
         }
@@ -636,7 +644,7 @@ struct BotPracticeView: View {
         }
         if pick == nil {
             // Questions answered right are left out, and so are missed ones in normal practice.
-            let rest: [PooledQuestion] = fresh.filter { question in
+            let rest: [PooledQuestion] = choices.filter { question in
                 let memory = learning.memory(for: question.key)
                 if memory?.isKnown ?? false { return false }
                 return guided || memory?.dueRound == nil
@@ -648,7 +656,7 @@ struct BotPracticeView: View {
             }.first
         }
         if pick == nil {
-            pick = fresh.sorted(by: seenLongAgo).first     // nothing else is left
+            pick = choices.sorted(by: seenLongAgo).first     // nothing else is left
         }
         if pick == nil {
             pick = all.randomElement()      // everything was asked this run: allow repeats

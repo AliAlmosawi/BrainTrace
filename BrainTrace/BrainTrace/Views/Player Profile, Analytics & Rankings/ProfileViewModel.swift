@@ -189,9 +189,9 @@ final class ProfileViewModel {
 
     /// "December season · Ends in 12 days"
     var seasonLine: String {
-        let calendar = Calendar.current
+        let calendar = LeaderboardService.calendar
         let now = Date()
-        let month = now.formatted(.dateTime.month(.wide))
+        let month = LeaderboardService.monthName(now)
         guard let interval = calendar.dateInterval(of: .month, for: now) else { return "\(month) season" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: interval.end).day ?? 0
         return "\(month) season · " + (days <= 1 ? "Ends today" : "Ends in \(days) days")

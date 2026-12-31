@@ -12,12 +12,9 @@ struct TournamentDetailView: View {
 
     @Environment(TournamentStore.self) private var store
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
     @Environment(\.dismiss) private var dismiss
 
-    /// Admin view comes from the Firebase account (or the demo switch in Testing mode).
-    private var isAdmin: Bool { appState.isAdmin(auth: auth, demo: demo) }
+    private var isAdmin: Bool { auth.isAdmin }
 
     @State private var showLeaveConfirm = false
     @State private var showCancelConfirm = false
@@ -56,10 +53,6 @@ struct TournamentDetailView: View {
                                 playerContent(t)
                             }
 
-                            if appState.mode == .testing {
-                                DemoSimulatedPlayers(tournament: t)   // DEMO ONLY: remove with DemoMode.swift
-                                DemoTimeControls(tournament: t)   // DEMO ONLY: remove with DemoMode.swift
-                            }
                         }
                         .btReadableWidth()
                         .padding(.horizontal, 20)
@@ -370,16 +363,8 @@ struct TournamentDetailView: View {
                 showCancelConfirm = true
             } label: {
                 Text("Cancel tournament")
-                    .btFont(size: 16, weight: .semibold)
-                    .foregroundStyle(Color.btDanger)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(
-                        Capsule().fill(Color.white)
-                            .overlay(Capsule().stroke(Color.btDanger.opacity(0.35), lineWidth: 1))
-                    )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BTDestructiveButtonStyle())
         }
     }
 
@@ -611,7 +596,7 @@ struct CapacityEditor: View {
         Button(action: action) {
             Image(systemName: icon)
                 .btFont(size: 16, weight: .bold)
-                .foregroundColor(.white)
+                .foregroundColor(Color.btOnPrimary)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Color.btButtonGreen))
         }

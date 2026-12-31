@@ -181,8 +181,9 @@ private struct RoomFlow: View {
                         joined = try await RoomService.join(code: offered, userID: session.userID,
                                                             name: store.displayName,
                                                             avatar: store.settings.avatar)
-                    } catch RoomError.codeExpired {
-                        // Their rematch stopped taking players: open a new one instead.
+                    } catch RoomError.codeExpired, RoomError.alreadyStarted, RoomError.full,
+                            RoomError.closed, RoomError.notFound {
+                        // Their rematch can't take you any more: open a new one instead.
                     }
                 }
                 let next: String
@@ -505,10 +506,9 @@ private struct RoomLobbyView: View {
         // Alerts sit in the middle of the screen (dialogs were anchored at the top).
         .alert(session.isHost ? "Close the room?" : "Leave the room?", isPresented: $showLeave) {
             Button(session.isHost ? "Close room" : "Leave room", role: .destructive) {
-                Task {
-                    await session.leave()
-                    onLeave()
-                }
+                // Not waited for: without a connection the answer never comes and you'd be stuck here.
+                Task { [session] in await session.leave() }
+                onLeave()
             }
             Button("Stay", role: .cancel) {}
         } message: {
@@ -549,10 +549,7 @@ private struct RoomLobbyView: View {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .buttonStyle(.bordered)
-            .tint(.white)
+            .buttonStyle(BTSmallButtonStyle())
             }
         }
         .padding(18)
@@ -665,8 +662,7 @@ private struct RoomMatchView: View {
             try? await Task.sleep(for: .seconds(max(0, ends.timeIntervalSinceNow)))
             guard !Task.isCancelled else { return }
             QuestionDeadline.clear(code: room.code, userID: session.userID)
-            if loaded { await session.saveAnswers(answers) }
-            await session.finish()
+            if loaded { await session.finish(with: answers) } else { await session.finish() }
         }
         .sheet(item: $hintQuestion) { question in
             AICoachHintSheet(question: question, timerLine: "The clock keeps running") {
@@ -677,11 +673,10 @@ private struct RoomMatchView: View {
         .alert("Leave the match?", isPresented: $showExit) {
             Button("Leave match", role: .destructive) {
                 QuestionDeadline.clear(code: room.code, userID: session.userID)
-                Task {
-                    await session.saveAnswers(answers)
-                    await session.leave()
-                    onExit()
-                }
+                // Remembered here, and not waited for: without a connection you'd be stuck in the match.
+                RoomSettler.add(room.code, userID: session.userID)
+                Task { [session, answers] in await session.finish(with: answers) }
+                onExit()
             }
             Button("Keep playing", role: .cancel) {}
         } message: {
@@ -698,7 +693,7 @@ private struct RoomMatchView: View {
                     let isMe = standing.id == session.userID
                     Text("\(isMe ? "You" : standing.player.name) · \(standing.score)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isMe ? .white : Color.btPrimary)
+                        .foregroundStyle(isMe ? Color.btOnPrimary : Color.btPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(isMe ? Color.btPrimary : Color.btCardTint))
@@ -730,10 +725,14 @@ private struct RoomMatchView: View {
     private func questionSection(_ question: RoomQuestion) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             header(number: question.id + 1)
-            PracticeTagChip(text: "\(room.subject.rawValue.uppercased()) · \((Difficulty(rawValue: question.level) ?? .medium).title.uppercased())")
-            Text(question.text)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.btInk)
+            VStack(alignment: .leading, spacing: 10) {
+                PracticeTagChip(text: "\(room.subject.rawValue.uppercased()) · \((Difficulty(rawValue: question.level) ?? .medium).title.uppercased())")
+                Text(question.text)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color.btInk)
+            }
+            .btCard()
+            .btMascotOnTop()
             ForEach(question.options.indices, id: \.self) { i in
                 Button { selected = i } label: {
                     PracticeOptionCard(letter: letter(i), text: question.options[i],
@@ -987,7 +986,7 @@ private struct RoomResultsView: View {
                 if isFinal {
                     Button(action: onPlayAgain) {
                         if isMovingOn {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else if let rematch {
                             Text("Join \(rematch.name)'s next match")
                         } else {

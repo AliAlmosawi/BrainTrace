@@ -28,19 +28,13 @@ enum BadgeStyle {
 struct TournamentView: View {
     @Environment(TournamentStore.self) private var store
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
 
     @State private var selectedFilter: TournamentFilter = .upcoming
     @State private var selectedID: UUID?
     @State private var showNewTournament = false
     @State private var completedFilters = CompletedFilters()
-    @Environment(\.dismiss) private var dismiss
-    /// true when pushed from another screen (Testing dashboard); the tab version has no back arrow.
-    var showsBack = false
 
-    /// Admin view comes from the Firebase account (or the demo switch in Testing mode).
-    private var isAdmin: Bool { appState.isAdmin(auth: auth, demo: demo) }
+    private var isAdmin: Bool { auth.isAdmin }
 
     private var filtered: [Tournament] {
         let all = store.tournaments.sorted { $0.startsAt < $1.startsAt }
@@ -82,8 +76,7 @@ struct TournamentView: View {
                 VStack(spacing: 0) {
                     // Tab screen: no back arrow.
                     BTPageHeader(title: "Ideas worth playing for",
-                                 subtitle: "Shared challenges. Real-world questions.",
-                                 onBack: showsBack ? { dismiss() } : nil)
+                                 subtitle: "Shared challenges. Real-world questions.")
                     VStack(alignment: .leading, spacing: 16) {
                         if let error = store.syncError {
                             BTErrorText(message: error)
@@ -181,7 +174,7 @@ struct TournamentView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .foregroundColor(isSelected ? .white : .btInk)
+                        .foregroundColor(isSelected ? Color.btOnPrimary : .btInk)
                         .background(
                             Capsule().fill(isSelected ? Color.btPrimary : Color.btSurface)
                                 .btSoftShadow(radius: 4, y: 2)
@@ -242,14 +235,8 @@ struct FeaturedTournamentCard: View {
                 .btFont(size: 12)
                 .foregroundColor(.white.opacity(0.7))
 
-            Button(action: action) {
-                Text(buttonTitle)
-                    .btFont(size: 16, weight: .semibold)
-                    .foregroundColor(Color.btHeroEnd)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Capsule().fill(.white))
-            }
+            Button(buttonTitle, action: action)
+                .buttonStyle(BTButtonStyle(kind: .secondary))
             .padding(.top, 4)
         }
         .btHeroCard(radius: 26, padding: 20)

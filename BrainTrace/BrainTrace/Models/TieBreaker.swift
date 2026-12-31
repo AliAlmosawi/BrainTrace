@@ -18,7 +18,7 @@ struct TiedMatch {
     let questionsCorrect: Int      // the player's correct answers in the match
     let difficultyLevel: Int       // 1–4, same scale as MatchRecord
     let thirdPlace: String?        // e.g. "Jules · 760", if there was a third player
-    /// Integration: a rehearsal (the Testing-mode sample) is never saved to the player's history.
+    /// Integration: a rehearsal (the preview sample) is never saved to the player's history.
     var isRehearsal = false
     /// Integration: set when the tie happened in a quiz room (#3) and the other player is a real person.
     var room: TieBreakerRoomLink? = nil
@@ -110,7 +110,7 @@ struct TieBreakerOutcome {
 }
 
 extension TiedMatch {
-    /// Sample tied match for the Testing-mode rehearsal (real ties start from quiz room results, #3/#5).
+    /// Sample tied match for Xcode previews (real ties start from quiz room results, #3/#5).
     /// It is a rehearsal, so the result is not added to the player's real history.
     static let sample = TiedMatch(subject: .logic,
                                   mode: .room,

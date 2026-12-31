@@ -11,7 +11,7 @@ import SwiftUI
 // Sends a real Firebase password-reset email.
 struct ForgotPasswordView: View {
     /// Supplied by LoginView to pop back to it. When nil (e.g. opened from the
-    /// testing dashboard), "Back to log in" opens a Log in page instead.
+    /// another screen), "Back to log in" opens a Log in page instead.
     var onBackToLogin: (() -> Void)? = nil
 
     @Environment(AuthService.self) private var auth
@@ -70,7 +70,7 @@ struct ForgotPasswordView: View {
                         sendLink()
                     } label: {
                         if isLoading {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else {
                             Text("Send reset link")
                         }

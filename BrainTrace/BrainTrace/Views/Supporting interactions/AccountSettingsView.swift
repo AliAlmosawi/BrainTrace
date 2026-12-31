@@ -16,8 +16,6 @@ struct AccountSettingsView: View {
     @Bindable var profile: ProfileViewModel
 
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
 
     @State private var practiceEntry: PracticeFlowView.Entry?
     @State private var showEditProfile = false
@@ -37,7 +35,7 @@ struct AccountSettingsView: View {
         )
     }
 
-    private var isAdmin: Bool { appState.isAdmin(auth: auth, demo: demo) }
+    private var isAdmin: Bool { auth.isAdmin }
 
     var body: some View {
         ScrollView {

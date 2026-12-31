@@ -23,25 +23,47 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                // Sea header with the greeting, profile and streak.
-                BTHeroHeader {
-                    VStack(alignment: .leading, spacing: 16) {
-                        brandRow
-                        profileRow
+                // Greeting tile with the mascot.
+                BTHeroHeader(mascotWidth: 170) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        profileButton
                         greetingSection
                     }
+                    .padding(.trailing, 140)      // the mascot's place
                 }
-                VStack(alignment: .leading, spacing: 20) {
-                    QuickPlayCard {
-                        appState.startQuickPlay = true      // Play starts matching right away
-                        selectedTab = .play
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        // Real streak: days in a row with at least one finished match
+                        StatTile(icon: "flame.fill", value: streakText, caption: "Your streak")
+                            .accessibilityElement(children: .combine)
+                        Button { selectedTab = .profile } label: {
+                            StatTile(icon: "star.fill", value: "Level \(player.level)", caption: player.levelTitle)
+                        }
+                        .buttonStyle(BTTileButtonStyle())
                     }
-                    .padding(.top, -44)                     // overlaps the header
-                    circleSection
+                    .fixedSize(horizontal: false, vertical: true)      // both as tall as the taller one
+                    HStack(spacing: 12) {
+                        QuickPlayTile {
+                            appState.startQuickPlay = true      // Play starts matching right away
+                            selectedTab = .play
+                        }
+                        VStack(spacing: 12) {
+                            ActionTile(title: "Create room", icon: "plus", color: .btCreate, ink: .btCreateInk) {
+                                showCreateRoom = true          // Feature 3 (Sayed Ali)
+                            }
+                            ActionTile(title: "Join room", icon: "number", color: .btJoin, ink: .btJoinInk) {
+                                // Opens Play with the cursor in the room-code box (Feature 3 · Sayed Ali)
+                                appState.focusRoomCode = true
+                                selectedTab = .play
+                            }
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     upNextSection
+                        .padding(.top, 10)
                 }
+                .padding(.horizontal, 16)
                 .btReadableWidth()
-                .padding(.horizontal, 20)
                 .padding(.bottom, 24)
             }
         }
@@ -62,82 +84,41 @@ struct DashboardView: View {
 
     private var streakText: String {
         switch player.streak {
-        case 0:  "No streak yet"
-        case 1:  "1-day streak"
-        default: "\(player.streak)-day streak"
+        case 0:  "Start today"
+        case 1:  "1 day"
+        default: "\(player.streak) days"
         }
     }
 
     // MARK: Sections
 
-    /// App name at the top of the header (it used to be in the navigation bar).
-    private var brandRow: some View {
-        Label("Brain Trace", systemImage: "brain.head.profile")
-            .font(.caption.weight(.heavy))
-            .textCase(.uppercase)
-            .tracking(1.2)
-            .opacity(0.85)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     private var greetingSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("\(viewModel.greeting), \(player.firstName)")
-                .font(.largeTitle.weight(.bold))
+                .font(.title.weight(.heavy))
                 .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             Text("A little curiosity goes a long way.")
                 .font(.subheadline)
-                .opacity(0.85)
+                .opacity(0.8)
         }
     }
 
-    private var profileRow: some View {
-        HStack(spacing: 10) {
-            Button { selectedTab = .profile } label: {
-                HStack(spacing: 10) {
-                    PlayerAvatar(size: 44)
-                        .background(Circle().fill(.white))
-                    VStack(alignment: .leading, spacing: 1) {
-                        // The display name stands in until the handle is ready.
-                        Text(player.handle.isEmpty ? player.displayName : player.handle)
-                            .font(.subheadline.weight(.semibold))
-                        Text("Level \(player.level) · \(player.levelTitle)")
-                            .font(.caption)
-                            .opacity(0.8)
-                    }
-                }
-                .foregroundStyle(.white)
+    private var profileButton: some View {
+        Button { selectedTab = .profile } label: {
+            HStack(spacing: 8) {
+                PlayerAvatar(size: 36)
+                    .background(Circle().fill(Color.btSurface))
+                // The display name stands in until the handle is ready.
+                Text(player.handle.isEmpty ? player.displayName : player.handle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open profile")
-
-            Spacer()
-
-            // Real streak: days in a row with at least one finished match
-            Label(streakText, systemImage: "flame.fill")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.white.opacity(0.18), in: Capsule())
+            .frame(minHeight: 44)
         }
-    }
-
-    private var circleSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Or bring your own circle")
-                .font(.headline)
-                .foregroundStyle(Color.btTextDark)
-            HStack(spacing: 10) {
-                CircleActionButton(title: "Create room") {
-                    showCreateRoom = true          // Feature 3 (Sayed Ali)
-                }
-                CircleActionButton(title: "Join room") {
-                    // Opens Play with the cursor in the room-code box (Feature 3 · Sayed Ali)
-                    appState.focusRoomCode = true
-                    selectedTab = .play
-                }
-            }
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open profile")
     }
 
     private var upNextSection: some View {

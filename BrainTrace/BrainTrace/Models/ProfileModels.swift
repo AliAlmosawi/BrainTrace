@@ -35,7 +35,7 @@ enum RankingPeriod: String, CaseIterable, Identifiable {
 
     /// First and last moment counted (nil = no limit).
     var dateRange: (start: Date?, end: Date?) {
-        let calendar = Calendar.current
+        let calendar = LeaderboardService.calendar
         let thisMonth = calendar.dateInterval(of: .month, for: Date())
         switch self {
         case .thisMonth:
@@ -51,7 +51,7 @@ enum RankingPeriod: String, CaseIterable, Identifiable {
     var shortName: String {
         switch self {
         case .thisMonth, .previousMonth:
-            dateRange.start?.formatted(.dateTime.month(.wide)) ?? ""
+            dateRange.start.map { LeaderboardService.monthName($0) } ?? ""
         case .allTime:
             "All time"
         }

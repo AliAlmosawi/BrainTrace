@@ -96,7 +96,7 @@ struct ReportQuestionSheet: View {
             Button {
                 send()
             } label: {
-                if isSending { ProgressView().tint(.white) } else { Text("Send report") }
+                if isSending { ProgressView().tint(.btActionInk) } else { Text("Send report") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(reason == nil || isSending)

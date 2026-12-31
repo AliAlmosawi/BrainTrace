@@ -40,6 +40,8 @@ final class StudyReminders {
     private(set) var isBlockedInSettings = false
 
     @ObservationIgnored private var userID: String?
+    /// Goes up with every plan, so an older one still being made stops.
+    @ObservationIgnored private var planNumber = 0
     private var storageKey: String? { userID.map { "braintrace.reminders." + $0 } }
 
     private init() {}
@@ -91,6 +93,8 @@ final class StudyReminders {
 
     /// Replaces the planned notifications with a fresh week based on the latest progress.
     func reschedule() async {
+        planNumber += 1
+        let thisPlan = planNumber
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
         center.removePendingNotificationRequests(withIdentifiers:
@@ -104,6 +108,7 @@ final class StudyReminders {
         let calendar = Calendar.current
         for (index, reminder) in Self.plan(matches: PlayerStore.shared.matches,
                                            hour: hour, minute: minute).enumerated() {
+            guard thisPlan == planNumber else { return }      // turned off, or planned again
             let content = UNMutableNotificationContent()
             content.title = reminder.title
             content.body = reminder.body

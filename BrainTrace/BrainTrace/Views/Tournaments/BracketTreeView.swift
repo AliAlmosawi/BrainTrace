@@ -213,7 +213,7 @@ struct BracketTreeView: View {
                 if isMine {
                     Text("YOUR GROUP")
                         .btFont(size: 8, weight: .bold)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.btOnPrimary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Color.btButtonGreen))

@@ -54,7 +54,7 @@ struct PracticeRecommendationView: View {
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .foregroundStyle(level == engine.current ? Color.white : Color.btTextDark)
+                        .foregroundStyle(level == engine.current ? Color.btOnPrimary : Color.btTextDark)
                         .background(level == engine.current ? Color.btPrimary : Color.btMint)
                         .clipShape(Capsule())
                         .opacity(isInRange(level) ? 1 : 0.35)

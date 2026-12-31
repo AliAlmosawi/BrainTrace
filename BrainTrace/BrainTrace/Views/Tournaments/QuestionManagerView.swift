@@ -260,7 +260,7 @@ struct QuestionEditorView: View {
                                 Button { change(to: kind) } label: {
                                     Label(kind.title, systemImage: kind.icon)
                                         .btFont(size: 13, weight: .semibold)
-                                        .foregroundColor(question.kind == kind ? .white : .btTealText)
+                                        .foregroundColor(question.kind == kind ? Color.btOnPrimary : .btTealText)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 8)
                                         .background(Capsule().fill(question.kind == kind ? Color.btButtonGreen : Color.btMintFill))

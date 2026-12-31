@@ -20,13 +20,11 @@ import SwiftUI
 
 struct MainTabView: View {
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
 
     var body: some View {
-        if appState.isAdmin(auth: auth, demo: demo) {
+        if auth.isAdmin {
             AdminTabView()
-        } else if appState.mode == .normal && auth.isSignedIn && !auth.isRoleKnown {
+        } else if auth.isSignedIn && !auth.isRoleKnown {
             // Still checking whether this account is an admin (a moment after logging in).
             ZStack {
                 BrainTraceBackground()
@@ -44,13 +42,11 @@ private struct PlayerTabView: View {
 
     @Environment(TournamentStore.self) private var store
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
     @State private var shownNotice: TournamentNotice?
 
     /// Tournament notices (cancelled, started, schedule changed) are for players. Admins don't see them.
     private var pendingNotice: TournamentNotice? {
-        appState.isAdmin(auth: auth, demo: demo) ? nil : store.notices.first { !$0.seen }
+        auth.isAdmin ? nil : store.notices.first { !$0.seen }
     }
 
     /// Changes when a round closes or a tournament you joined ends (and once your answers have loaded).

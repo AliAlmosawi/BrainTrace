@@ -87,7 +87,7 @@ struct TournamentOptionRow: View {
             } else {
                 Text(marker)
                     .btFont(size: 12, weight: .bold)
-                    .foregroundColor(highlighted ? .white : .btTealText)
+                    .foregroundColor(highlighted ? Color.btOnPrimary : .btTealText)
                     .frame(width: 26, height: 26)
                     .background(RoundedRectangle(cornerRadius: 7).fill(highlighted ? accent : Color.btMintFill))
             }
@@ -164,7 +164,7 @@ struct AnswerInputView: View {
                 Image(systemName: icon).btFont(size: 28, weight: .bold)
                 Text(title).btFont(size: 17, weight: .semibold)
             }
-            .foregroundColor(selected ? .white : .btTealText)
+            .foregroundColor(selected ? Color.btOnPrimary : .btTealText)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 26)
             .background(RoundedRectangle(cornerRadius: 18).fill(selected ? Color.btButtonGreen : Color.btSurface))

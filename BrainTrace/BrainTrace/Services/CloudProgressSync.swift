@@ -44,30 +44,53 @@ struct CloudProgress: Codable, Equatable {
     static func merge(_ a: CloudProgress, _ b: CloudProgress) -> CloudProgress {
         var byID: [UUID: MatchRecord] = [:]
         for match in a.matches + b.matches {
-            // The same match can differ only when a tournament win was settled later:
-            // keep the settled (won) copy so the win is never undone by an older phone.
-            if let existing = byID[match.id], existing.won || !match.won { continue }
-            byID[match.id] = match
+            byID[match.id] = byID[match.id].map { settled($0, match) } ?? match
         }
-        let matches = sorted(Array(byID.values))
 
-        let settingsSource = isNewer(b.settingsSavedAt, than: a.settingsSavedAt) ? b : a
-        let showcaseSource = isNewer(b.showcaseSavedAt, than: a.showcaseSavedAt) ? b : a
-        let quizSource = isNewer(b.quizzesSavedAt, than: a.quizzesSavedAt) ? b : a
-        let friendSource = isNewer(b.friendsSavedAt, than: a.friendsSavedAt) ? b : a
-        let learningSource = isNewer(b.learningSavedAt, than: a.learningSavedAt) ? b : a
+        let settings = newest(a.settings, a.settingsSavedAt, b.settings, b.settingsSavedAt)
+        let showcase = newest(a.showcase, a.showcaseSavedAt, b.showcase, b.showcaseSavedAt)
+        let quizzes = newest(a.quizzes, a.quizzesSavedAt, b.quizzes, b.quizzesSavedAt)
+        let friends = newest(a.friends, a.friendsSavedAt, b.friends, b.friendsSavedAt)
+        let learning = newest(a.learning, a.learningSavedAt, b.learning, b.learningSavedAt)
 
-        return CloudProgress(settings: settingsSource.settings,
-                             settingsSavedAt: settingsSource.settingsSavedAt,
-                             matches: matches,
-                             showcase: showcaseSource.showcase ?? a.showcase ?? b.showcase,
-                             showcaseSavedAt: showcaseSource.showcaseSavedAt,
-                             quizzes: quizSource.quizzes ?? a.quizzes ?? b.quizzes,
-                             quizzesSavedAt: quizSource.quizzesSavedAt,
-                             friends: friendSource.friends ?? a.friends ?? b.friends,
-                             friendsSavedAt: friendSource.friendsSavedAt,
-                             learning: learningSource.learning ?? a.learning ?? b.learning,
-                             learningSavedAt: learningSource.learningSavedAt)
+        return CloudProgress(settings: settings.value ?? a.settings,
+                             settingsSavedAt: settings.savedAt,
+                             matches: sorted(Array(byID.values)),
+                             showcase: showcase.value,
+                             showcaseSavedAt: showcase.savedAt,
+                             quizzes: quizzes.value,
+                             quizzesSavedAt: quizzes.savedAt,
+                             friends: friends.value,
+                             friendsSavedAt: friends.savedAt,
+                             learning: learning.value,
+                             learningSavedAt: learning.savedAt)
+    }
+
+    /// Two copies of one match can differ when its result was settled later: the settled copy
+    /// (won, then shared) is kept, so an older phone never undoes it.
+    private static func settled(_ a: MatchRecord, _ b: MatchRecord) -> MatchRecord {
+        if a == b { return a }
+        if a.won != b.won { return a.won ? a : b }
+        if (a.sharedFirst == true) != (b.sharedFirst == true) { return a.sharedFirst == true ? a : b }
+        return fingerprint(a) >= fingerprint(b) ? a : b
+    }
+
+    /// The copy that changed last. With equal dates (or none) every phone has to pick the same
+    /// one: if each kept its own, two phones would overwrite each other forever.
+    private static func newest<Value: Encodable & Equatable>(_ a: Value?, _ aDate: Date?, _ b: Value?, _ bDate: Date?)
+        -> (value: Value?, savedAt: Date?) {
+        if isNewer(bDate, than: aDate) { return (b ?? a, bDate) }
+        if isNewer(aDate, than: bDate) { return (a ?? b, aDate) }
+        guard let a else { return (b, bDate) }
+        guard let b, a != b else { return (a, aDate) }
+        return fingerprint(a) >= fingerprint(b) ? (a, aDate) : (b, bDate)
+    }
+
+    /// The same text for the same content on every phone.
+    private static func fingerprint(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 
     /// Oldest first, in the same order on every phone.
@@ -174,7 +197,7 @@ final class CloudProgressSync {
                 return
             }
             // Nothing online yet (first sign-in after this update): upload what the phone has.
-            upload(local)
+            upload()
             return
         }
 
@@ -183,7 +206,7 @@ final class CloudProgressSync {
             store.apply(merged)               // matches or settings from another phone
         }
         if merged != cloud {
-            upload(merged)                    // this phone had something the cloud didn't
+            upload()                          // this phone had something the cloud didn't
         } else {
             store.cloudStatus = .synced(Date())
         }
@@ -197,23 +220,75 @@ final class CloudProgressSync {
         uploadTask?.cancel()
         uploadTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, !Task.isCancelled, let store = self.store else { return }
-            self.upload(store.cloudProgress)
+            guard !Task.isCancelled else { return }
+            await self?.send()
         }
     }
 
-    private func upload(_ progress: CloudProgress) {
-        guard let document,
-              let data = try? JSONEncoder().encode(progress),
-              let json = String(data: data, encoding: .utf8) else { return }
-        store?.cloudStatus = .syncing
-        let userID = self.userID
-        document.setData(["json": json, "updatedAt": FieldValue.serverTimestamp()]) { [weak self] error in
-            MainActor.assumeIsolated {
-                guard let self, self.userID == userID, let store = self.store else { return }
-                store.cloudStatus = error.map { .unavailable(Self.describe($0)) } ?? .synced(Date())
+    private func upload() {
+        uploadTask?.cancel()
+        uploadTask = Task { [weak self] in await self?.send() }
+    }
+
+    /// Combines this phone's progress with the newest copy on the server and saves the result,
+    /// but only if nobody changed that copy meanwhile. A plain write could replace another
+    /// phone's matches, for example after playing offline or right after signing in.
+    private func send() async {
+        guard let document, let store, let userID else { return }
+        store.cloudStatus = .syncing
+        while !Task.isCancelled, self.userID == userID, store.userID == userID {
+            do {
+                let before = try await document.getDocument(source: .server).data()?["json"] as? String
+                guard !Task.isCancelled, self.userID == userID, store.userID == userID else { return }
+
+                var progress = store.cloudProgress
+                var needsSaving = true
+                if let before {
+                    guard let cloud = try? JSONDecoder().decode(CloudProgress.self, from: Data(before.utf8)) else {
+                        store.cloudStatus = .unavailable("Update the app to sync.")
+                        return
+                    }
+                    progress = CloudProgress.merge(progress, cloud)
+                    needsSaving = progress != cloud
+                }
+
+                if needsSaving {
+                    let json = String(decoding: try JSONEncoder().encode(progress), as: UTF8.self)
+                    // Runs off the main thread, so it only uses the values prepared above.
+                    let saved = try await Firestore.firestore().runTransaction { transaction, errorPointer in
+                        do {
+                            let now = try transaction.getDocument(document).data()?["json"] as? String
+                            guard now == before else { return false }      // another phone was first
+                            transaction.setData(["json": json, "updatedAt": FieldValue.serverTimestamp()],
+                                                forDocument: document)
+                            return true
+                        } catch {
+                            errorPointer?.pointee = error as NSError
+                            return nil
+                        }
+                    } as? Bool ?? false
+                    guard saved else { continue }      // combine again with the newer copy
+                }
+
+                guard !Task.isCancelled, self.userID == userID, store.userID == userID else { return }
+                // Something may have changed here while saving: the newest still wins.
+                let merged = CloudProgress.merge(store.cloudProgress, progress)
+                if merged != store.cloudProgress { store.apply(merged) }
+                store.cloudStatus = .synced(Date())
+                return
+            } catch {
+                guard !Task.isCancelled, self.userID == userID else { return }
+                store.cloudStatus = .unavailable(Self.describe(error))
+                guard Self.isOffline(error) else { return }
+                try? await Task.sleep(for: .seconds(15))      // then try again
             }
         }
+    }
+
+    private static func isOffline(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == FirestoreErrorDomain else { return false }
+        return [.unavailable, .deadlineExceeded].contains(FirestoreErrorCode.Code(rawValue: nsError.code))
     }
 
     private static func describe(_ error: Error) -> String {

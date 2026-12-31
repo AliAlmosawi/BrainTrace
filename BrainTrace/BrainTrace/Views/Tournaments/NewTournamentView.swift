@@ -257,7 +257,7 @@ struct NewTournamentView: View {
                 ForEach([16, 32, 64, 128, 256], id: \.self) { size in
                     Button("\(size)") { capacity = size }
                         .btFont(size: 13, weight: .semibold)
-                        .foregroundStyle(capacity == size ? Color.white : Color.btTealText)
+                        .foregroundStyle(capacity == size ? Color.btOnPrimary : Color.btTealText)
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .background(Capsule().fill(capacity == size ? Color.btButtonGreen : Color.btMintFill))
                         .buttonStyle(.plain)
@@ -328,19 +328,9 @@ struct NewTournamentView: View {
             Button {
                 showAskAI = true
             } label: {
-                // Same gradient capsule as the app's main buttons, a bit slimmer.
                 Label("Generate questions", systemImage: "sparkles")
-                    .btFont(size: 16, weight: .semibold)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background {
-                        Capsule().fill(LinearGradient.btButton)
-                            .shadow(color: Color.btButtonStart.opacity(0.35), radius: 8, y: 4)
-                    }
-                    .contentShape(Capsule())
             }
-            .buttonStyle(GenerateButtonPress())
+            .buttonStyle(BTPrimaryButtonStyle())
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         } header: {
             Text("AI questions")
@@ -615,7 +605,7 @@ struct ChoiceGrid<Item: Identifiable & Hashable, Label: View>: View {
                     selection = item
                 } label: {
                     label(item)
-                        .foregroundStyle(isSelected ? Color.white : Color.btTealText)
+                        .foregroundStyle(isSelected ? Color.btOnPrimary : Color.btTealText)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
@@ -660,15 +650,6 @@ struct ChoiceLabel: View {
             if icon != nil { Spacer(minLength: 0) }
         }
         .multilineTextAlignment(icon == nil ? .center : .leading)
-    }
-}
-
-/// Press feedback for the Generate questions button (matches BTButtonStyle).
-private struct GenerateButtonPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 

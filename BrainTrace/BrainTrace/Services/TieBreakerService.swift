@@ -9,7 +9,7 @@
 import Foundation
 
 /// Supplies tie-breaker questions and the opponent's answers.
-/// Testing-mode rehearsal: a simulated opponent. In a quiz room (#3) the real opponent's
+/// Previews: a simulated opponent. In a quiz room (#3) the real opponent's
 /// answers come through the room instead (TieBreakerRoomLink), and both phones use
 /// `questions(for:seed:)` so they get the same questions in the same order.
 protocol TieBreakerServiceProtocol {

@@ -146,34 +146,31 @@ final class QuestionPool {
 
     // MARK: Publishing (called when an admin approves)
 
-    /// Writes the approved questions of a review item to questionBank.
+    /// What to write to questionBank when an admin approves (ReviewService does the writing).
     /// Reports: the corrected question replaces the reported one.
     /// AI Generator batches (sent before 31 Dec 2026; AI questions now stay in the host's room):
     /// every question is added for its subject.
     /// Quiz Creator quizzes stay with their author (Feature 12 shares them).
-    static func publish(_ item: ReviewItem, questions: [ReviewQuestion], decidedBy uid: String) async throws {
-        guard FirebaseApp.app() != nil else { return }
-        let entries: [(key: String, question: ReviewQuestion)]
+    static func entries(for group: ReviewGroup, questions: [ReviewQuestion],
+                        decidedBy uid: String) -> [(document: DocumentReference, data: [String: Any])] {
+        let item = group.lead
+        let approved: [(key: String, question: ReviewQuestion)]
         switch item.kind {
         case .report:
-            guard let fixed = questions.first, fixed.isComplete else { return }
-            let key = item.questionKey ?? QuestionKey.make(item.questions.first?.text ?? fixed.text)
-            entries = [(key, fixed)]
+            guard let fixed = questions.first, fixed.isComplete else { return [] }
+            approved = [(group.questionKey ?? QuestionKey.make(item.questions.first?.text ?? fixed.text), fixed)]
         case .quiz:
-            guard item.source == "AI Generator" else { return }
-            entries = questions.filter(\.isComplete).map { (QuestionKey.make($0.text), $0) }
+            guard item.source == "AI Generator" else { return [] }
+            approved = questions.filter(\.isComplete).map { (QuestionKey.make($0.text), $0) }
         }
-        guard !entries.isEmpty else { return }
 
         // A fix to a built-in question keeps that question's subject.
         let builtInSubjects = Dictionary(builtIn.map { ($0.key, $0.subject.rawValue) },
                                          uniquingKeysWith: { first, _ in first })
-        let batch = Firestore.firestore().batch()
-        for entry in entries {
-            let subject = builtInSubjects[entry.key] ?? item.subject
-            batch.setData([
+        return approved.map { entry in
+            (collection.document(entry.key), [
                 "key": entry.key,
-                "subject": subject,
+                "subject": builtInSubjects[entry.key] ?? item.subject,
                 "text": entry.question.text,
                 "options": entry.question.options,
                 "correctIndex": entry.question.correctIndex,
@@ -184,9 +181,8 @@ final class QuestionPool {
                 "reviewID": item.id,
                 "approvedBy": uid,
                 "updatedAt": FieldValue.serverTimestamp()
-            ], forDocument: collection.document(entry.key))
+            ])
         }
-        try await batch.commit()
     }
 
     // MARK: Removing (admin "Questions in the game" screen)
@@ -195,6 +191,11 @@ final class QuestionPool {
     /// removing it brings the original back instead of taking the question away.
     static func isFixOfBuiltIn(_ key: String) -> Bool {
         builtIn.contains { $0.key == key }
+    }
+
+    /// The subject a question is played in: a fix stays in the built-in question's subject.
+    static func subject(of question: PooledQuestion) -> QuizSubject {
+        builtIn.first { $0.key == question.key }?.subject ?? question.subject
     }
 
     /// Takes an approved question out of the game. New rooms stop using it at once.

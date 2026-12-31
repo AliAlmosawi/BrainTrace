@@ -125,7 +125,7 @@ struct AvatarPickerView: View {
                     Button { pick(option) } label: {
                         Text(option[keyPath: title])
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(isOn ? .white : Color.btPrimary)
+                            .foregroundStyle(isOn ? Color.btOnPrimary : Color.btPrimary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(isOn ? Color.btPrimary : Color.btSurface, in: Capsule())

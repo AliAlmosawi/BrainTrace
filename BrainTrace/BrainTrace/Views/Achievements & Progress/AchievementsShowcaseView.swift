@@ -77,8 +77,7 @@ struct AchievementsShowcaseView: View {
             Button("Try again") {
                 Task { await viewModel.load() }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AchievementTheme.teal)
+            .buttonStyle(BTSmallButtonStyle(kind: .primary))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)

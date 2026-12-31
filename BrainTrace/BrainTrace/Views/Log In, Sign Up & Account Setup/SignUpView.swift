@@ -16,6 +16,8 @@ struct SignUpView: View {
     @State private var email = ""       // only lives while this page is open
     @State private var confirmEmail = ""   // a typo would send password resets to someone else
     @State private var password = ""    // never stored; sent only to Firebase
+    @State private var agreedToTerms = false
+    @State private var showTerms = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showIdentity = false
@@ -123,6 +125,9 @@ struct SignUpView: View {
                 }
 
                 VStack(spacing: 12) {
+                    // Not needed again once the account exists.
+                    if !accountCreated { termsRow }
+
                     // Above the buttons, so the keyboard and the buttons never hide it.
                     if let errorMessage {
                         BTErrorText(message: errorMessage)
@@ -132,7 +137,7 @@ struct SignUpView: View {
                         createAccount()
                     } label: {
                         if isLoading {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else {
                             Text(accountCreated ? "Continue" : "Create account")
                         }
@@ -160,6 +165,8 @@ struct SignUpView: View {
         .onChange(of: email) { errorMessage = nil }
         .onChange(of: confirmEmail) { errorMessage = nil }
         .onChange(of: password) { errorMessage = nil }
+        .onChange(of: agreedToTerms) { errorMessage = nil }
+        .sheet(isPresented: $showTerms) { TermsView() }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("Brain Trace").font(.headline)
@@ -167,6 +174,35 @@ struct SignUpView: View {
             }
         }
         .navigationDestination(isPresented: $showIdentity) { IdentityView() }
+    }
+
+    /// The box that has to be ticked, and the blue link that opens the terms.
+    private var termsRow: some View {
+        HStack(spacing: 4) {
+            Button { agreedToTerms.toggle() } label: {
+                Image(systemName: agreedToTerms ? "checkmark.square.fill" : "square")
+                    .font(.title3)
+                    .foregroundStyle(agreedToTerms ? Color.btPrimary : Color.btMuted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("I agree to the Terms of Service")
+            .accessibilityValue(agreedToTerms ? "Ticked" : "Not ticked")
+            .accessibilityAddTraits(.isToggle)
+
+            // One text with a link in it, so it wraps well at large text sizes.
+            Text("I agree to the [Terms of Service](braintrace://terms)")
+                .font(.subheadline)
+                .foregroundStyle(Color.btInk)
+                .tint(.blue)
+                .environment(\.openURL, OpenURLAction { _ in
+                    showTerms = true
+                    return .handled
+                })
+            Spacer(minLength: 0)
+        }
+        .disabled(isLoading)
     }
 
     // Creates the Firebase account, then continues to profile setup.
@@ -178,6 +214,11 @@ struct SignUpView: View {
         }
         guard emailsMatch else {
             errorMessage = "Your emails do not match. Password resets are sent there, so check both."
+            failedAttempts += 1
+            return
+        }
+        guard agreedToTerms else {
+            errorMessage = "Tick the box to agree to the Terms of Service first."
             failedAttempts += 1
             return
         }

@@ -411,7 +411,7 @@ final class TieBreakerViewModel: ObservableObject {
 
     /// Adds the match to the shared history and works out which badges it unlocked.
     private func recordMatch(won: Bool, tieBreakerWon: Bool?, sharedFirst: Bool? = nil) {
-        // Integration: rehearsals (Testing-mode sample) don't touch the real history.
+        // Integration: rehearsals (the preview sample) don't touch the real history.
         guard !match.isRehearsal else { return }
 
         let before = Set(ProgressCalculator.achievements(from: store.matches)

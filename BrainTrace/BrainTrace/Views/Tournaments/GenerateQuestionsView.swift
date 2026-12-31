@@ -167,7 +167,7 @@ struct GenerateQuestionsView: View {
                     ForEach([5, 10, 25, 50, 75, 100], id: \.self) { n in
                         Button("\(n)") { count = n }
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(count == n ? Color.white : Color.btPrimary)
+                            .foregroundStyle(count == n ? Color.btOnPrimary : Color.btPrimary)
                             .frame(maxWidth: .infinity, minHeight: 32)
                             .background(Capsule().fill(count == n ? Color.btPrimary : Color.btCardTint))
                             .buttonStyle(.plain)
@@ -190,7 +190,7 @@ struct GenerateQuestionsView: View {
             } label: {
                 if isGenerating {
                     HStack(spacing: 8) {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(.btActionInk)
                         Text("Writing questions… \(readyCount) of \(count)")
                     }
                 } else {
@@ -220,7 +220,7 @@ struct GenerateQuestionsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
-                .foregroundStyle(isOn ? Color.white : Color.btPrimary)
+                .foregroundStyle(isOn ? Color.btOnPrimary : Color.btPrimary)
                 .background(Capsule().fill(isOn ? Color.btPrimary : Color.btCardTint))
         }
         .buttonStyle(.plain)
@@ -348,7 +348,7 @@ struct GenerateQuestionsView: View {
                 .font(.footnote.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .foregroundStyle(selected ? Color.white : Color.btPrimary)
+                .foregroundStyle(selected ? Color.btOnPrimary : Color.btPrimary)
                 .background(Capsule().fill(selected ? Color.btPrimary : Color.btCardTint))
         }
         .buttonStyle(.plain)

@@ -59,21 +59,11 @@ struct BTButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .btFont(size: 16, weight: .semibold)
-            .foregroundStyle(kind == .primary ? Color.white : Color.btPrimary)
+            .btFont(size: 17, weight: .bold)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background {
-                if kind == .primary {
-                    Capsule().fill(LinearGradient.btButton)
-                        .shadow(color: Color.btButtonStart.opacity(0.35), radius: 10, y: 6)
-                } else {
-                    Capsule().fill(Color.btSurface)
-                        .overlay(Capsule().stroke(Color.btHairline, lineWidth: 1))
-                }
-            }
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .padding(.vertical, 17)
+            .padding(.horizontal, 12)
+            .btButtonFace(kind == .primary ? .primary : .secondary, isPressed: configuration.isPressed)
     }
 }
 
@@ -85,8 +75,11 @@ struct BrandHeader: View {
     var body: some View {
         ZStack {
             HStack(spacing: 6) {
-                Image(systemName: "brain.head.profile")
-                    .foregroundStyle(Color.btPrimary)
+                Image("Mascot")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 26)
+                    .accessibilityHidden(true)
                 Text("Brain Trace")
                     .btFont(size: 16, weight: .semibold)
                     .foregroundStyle(Color.btInk)
@@ -121,7 +114,7 @@ extension View {
         self
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20).fill(fill).btSoftShadow())
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(fill).btSoftShadow())
     }
 }
 
@@ -134,7 +127,6 @@ extension View {
             .environment(AuthService())
             .environment(AppState())
             .environment(TournamentStore())
-        .environment(PlayerStore.shared)
-            .environment(DemoSession())
+            .environment(PlayerStore.shared)
     }
 }

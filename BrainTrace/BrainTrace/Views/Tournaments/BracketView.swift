@@ -189,14 +189,9 @@ extension View {
 private struct HostAutopilot: ViewModifier {
     @Environment(TournamentStore.self) private var store
     @Environment(AuthService.self) private var auth
-    @Environment(AppState.self) private var appState
-    @Environment(DemoSession.self) private var demo
 
     func body(content: Content) -> some View {
-        // With simulated players (Testing mode) this phone also hosts while you play
-        // as a player, so their answers come in and rounds move on.
-        let hosts = appState.isAdmin(auth: auth, demo: demo)
-            || (appState.mode == .testing && store.hasSimulatedPlayers)
+        let hosts = auth.isAdmin
         content.task(id: hosts) {
             while !Task.isCancelled {
                 // No admin's app open? Then the players' phones keep the tournament going.

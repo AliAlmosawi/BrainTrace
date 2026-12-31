@@ -21,8 +21,11 @@ struct WelcomeView: View {
 
                 // Top bar: logo and app name (Log in is at the bottom)
                 HStack(spacing: 8) {
-                    Image(systemName: "brain.head.profile")
-                        .foregroundStyle(Color.btPrimary)
+                    Image("Mascot")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 26)
+                        .accessibilityHidden(true)
                     Text("Brain Trace")
                         .font(.headline)
                         .foregroundStyle(Color.btInk)
@@ -42,24 +45,13 @@ struct WelcomeView: View {
                                 .foregroundStyle(Color.btMuted)
                         }
 
-                        // Illustration: the sea header look with a wave at the bottom
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(LinearGradient.btHero)
-                            .overlay { BTBubbles().allowsHitTesting(false) }
-                            .overlay(alignment: .bottom) {
-                                BTWaveEdge().fill(Color.white.opacity(0.18)).frame(height: 56)
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        // The mascot reading in lamplight. Tap it and it hops.
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(Color.btTile)
+                            .overlay { MascotGlow().frame(width: 330, height: 330) }
+                            .overlay(alignment: .bottom) { AnimatedMascot(width: 206).offset(y: 14) }
+                            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                             .frame(height: 220)
-                            .shadow(color: Color.btHeroEnd.opacity(0.3), radius: 12, y: 6)
-                            .overlay(
-                                HStack(spacing: 28) {
-                                    illustrationIcon("brain.head.profile")
-                                    illustrationIcon("book")
-                                    illustrationIcon("lightbulb")
-                                    illustrationIcon("person.2")
-                                }
-                            )
 
                         HStack(spacing: 8) {
                             tag("LEARN")
@@ -117,14 +109,6 @@ struct WelcomeView: View {
         .navigationBarHidden(true)
         .navigationDestination(isPresented: $showSignUp) { SignUpView() }
         .navigationDestination(isPresented: $showLogin) { LoginView() }
-    }
-
-    private func illustrationIcon(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.title2)
-            .foregroundStyle(Color.btHeroEnd)
-            .padding(10)
-            .background(Circle().fill(.white))
     }
 
     private func tag(_ text: String) -> some View {

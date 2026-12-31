@@ -15,6 +15,11 @@ enum Difficulty: Int, Comparable, Codable {
         case .expert: return "Expert"
         }
     }
+
+    /// The name of a stored level number (1–4), so players and admins never see the number.
+    static func title(for level: Int) -> String {
+        (Difficulty(rawValue: level) ?? .medium).title
+    }
 }
 
 struct Question: Identifiable, Codable {

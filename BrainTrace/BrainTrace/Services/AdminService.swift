@@ -127,10 +127,11 @@ enum AdminService {
             let snapshot = try await db.collection("reviewQueue").getDocuments()
             var stats = AdminStats()
             var reasons: [ReportReason: Int] = [:]
+            var openQuestions: Set<String> = []     // reports of one question count once, like in the queue
             for document in snapshot.documents {
                 guard let item = ReviewItem(id: document.documentID, data: document.data()) else { continue }
                 switch (item.status, item.kind) {
-                case (.open, .report): stats.openReports += 1
+                case (.open, .report): openQuestions.insert(item.groupID)
                 case (.open, .quiz): stats.openQuizzes += 1
                 case (.approved, _): stats.approved += 1
                 case (.rejected, _): stats.rejected += 1
@@ -139,6 +140,7 @@ enum AdminService {
                     reasons[reason, default: 0] += 1
                 }
             }
+            stats.openReports = openQuestions.count
             stats.topReasons = reasons
                 .sorted { $0.value == $1.value ? $0.key.rawValue < $1.key.rawValue : $0.value > $1.value }
                 .map { ($0.key, $0.value) }

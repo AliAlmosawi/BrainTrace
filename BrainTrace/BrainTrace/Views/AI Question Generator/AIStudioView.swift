@@ -63,6 +63,7 @@ struct AIStudioView: View {
                         results(report)
                     } else {
                         form
+                            .disabled(isGenerating)     // the questions belong to these choices
                     }
                 }
                 .btReadableWidth()
@@ -158,7 +159,7 @@ struct AIStudioView: View {
             } label: {
                 if isGenerating {
                     HStack(spacing: 8) {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(.btActionInk)
                         Text("Writing questions…")
                     }
                 } else {
@@ -264,7 +265,7 @@ struct AIStudioView: View {
     private func questionCard(_ question: GeneratedQuestion, number: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Question \(number) · \(Difficulty(rawValue: question.level)?.title ?? "Level \(question.level)")")
+                Text("Question \(number) · \(Difficulty.title(for: question.level))")
                     .font(.footnote.bold())
                     .foregroundStyle(Color.btPrimary)
                 Spacer()
@@ -323,7 +324,7 @@ struct AIStudioView: View {
                 .font(.footnote.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .foregroundStyle(selected ? .white : Color.btPrimary)
+                .foregroundStyle(selected ? Color.btOnPrimary : Color.btPrimary)
                 .background(Capsule().fill(selected ? Color.btPrimary : Color.btCardTint))
         }
         .buttonStyle(.plain)

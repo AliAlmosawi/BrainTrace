@@ -14,13 +14,15 @@ import FirebaseAuth
 import FirebaseFirestore
 
 enum ReviewError: LocalizedError {
-    case notSignedIn, unavailable
+    case notSignedIn, unavailable, alreadyHandled, notInQuiz
     case other(String)
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "Log in to send this."
         case .unavailable: "Reviews aren't available right now. Try again later."
+        case .alreadyHandled: "Another admin already handled this."
+        case .notInQuiz: "This question isn't in the quiz any more, so there's nothing to correct. You can dismiss the report."
         case .other(let message): message
         }
     }
@@ -132,53 +134,73 @@ enum ReviewService {
 
     // MARK: Admins
 
-    /// Approves or rejects an item. `questions` holds any edits the admin made.
-    /// Approving also puts the questions into the game (QuestionPool): a fixed report
-    /// replaces the reported question and approved AI questions are added to rooms.
-    static func decide(_ item: ReviewItem, status: ReviewStatus,
+    /// Approves or rejects a quiz, or every report of one question together. `questions` holds
+    /// any edits the admin made. Approving a report also puts the corrected question into the
+    /// game (QuestionPool), or into the player's quiz it came from.
+    ///
+    /// Everything happens in one transaction: if another admin decided first, nothing is
+    /// changed and `alreadyHandled` is thrown.
+    static func decide(_ group: ReviewGroup, status: ReviewStatus,
                        questions: [ReviewQuestion], note: String) async throws {
         let uid = try currentUserID()
-        if status == .approved, item.kind == .report, let quizID = item.quizID {
-            try await correctQuiz(quizID, original: item.questions.first, fixed: questions.first)
-        } else if status == .approved {
-            do {
-                try await QuestionPool.publish(item, questions: questions, decidedBy: uid)
-            } catch {
-                let nsError = error as NSError
-                if nsError.domain == FirestoreErrorDomain,
-                   FirestoreErrorCode.Code(rawValue: nsError.code) == .permissionDenied {
-                    throw ReviewError.other("Approved questions can't reach the game yet. Add the \"questionBank\" rule in the Firebase console.")
-                }
-                throw ReviewError(error)
-            }
-        }
-        do {
-            try await queue.document(item.id).updateData([
-                "status": status.rawValue,
-                "questions": questions.map(\.firestoreData),
-                "decisionNote": note.trimmingCharacters(in: .whitespacesAndNewlines),
-                "decidedBy": uid,
-                "decidedAt": FieldValue.serverTimestamp()
-            ])
-        } catch {
-            throw ReviewError(error)
-        }
-    }
-}
+        let documents = group.items.map { queue.document($0.id) }
+        let decision: [String: Any] = [
+            "status": status.rawValue,
+            "questions": questions.map(\.firestoreData),
+            "decisionNote": note.trimmingCharacters(in: .whitespacesAndNewlines),
+            "decidedBy": uid,
+            "decidedAt": FieldValue.serverTimestamp()
+        ]
 
-extension ReviewService {
-    /// Puts a corrected question into the player's quiz it came from. The author's phone picks
-    /// it up in `QuizStore.refreshReviews()`; the game's own questions aren't touched.
-    private static func correctQuiz(_ quizID: String, original: ReviewQuestion?, fixed: ReviewQuestion?) async throws {
-        guard let original, let fixed else { return }
-        do {
-            let document = Firestore.firestore().collection("reviewQueue").document(quizID)
-            var questions = try await document.getDocument().data()?["questions"] as? [[String: Any]] ?? []
-            guard let index = questions.firstIndex(where: { $0["text"] as? String == original.text }) else {
-                throw ReviewError.other("This question isn't in the quiz any more, so there's nothing to correct. You can dismiss the report.")
+        // Where a correction goes: the player's quiz, or the questions of the game.
+        var quizDocument: DocumentReference?
+        var published: [(document: DocumentReference, data: [String: Any])] = []
+        if status == .approved {
+            if group.isReport, let quizID = group.lead.quizID {
+                quizDocument = queue.document(quizID)
+            } else {
+                published = QuestionPool.entries(for: group, questions: questions, decidedBy: uid)
             }
-            questions[index] = fixed.firestoreData
-            try await document.updateData(["questions": questions])
+        }
+        let reportedText = group.lead.questions.first?.text
+        let corrected = questions.first?.firestoreData
+        let openStatus = ReviewStatus.open.rawValue
+        let alreadyHandled = ReviewError.alreadyHandled as NSError
+        let notInQuiz = ReviewError.notInQuiz as NSError
+
+        do {
+            // The block runs off the main thread, so it only uses the values prepared above.
+            _ = try await Firestore.firestore().runTransaction { [quizDocument, published] transaction, errorPointer in
+                do {
+                    // A transaction has to read everything before it writes.
+                    for document in documents {
+                        guard try transaction.getDocument(document).data()?["status"] as? String == openStatus else {
+                            errorPointer?.pointee = alreadyHandled
+                            return nil
+                        }
+                    }
+                    if let quizDocument, let corrected {
+                        var quizQuestions = try transaction.getDocument(quizDocument)
+                            .data()?["questions"] as? [[String: Any]] ?? []
+                        guard let index = quizQuestions.firstIndex(where: { $0["text"] as? String == reportedText }) else {
+                            errorPointer?.pointee = notInQuiz
+                            return nil
+                        }
+                        // The author's phone picks it up in `QuizStore.refreshReviews()`.
+                        quizQuestions[index] = corrected
+                        transaction.updateData(["questions": quizQuestions], forDocument: quizDocument)
+                    }
+                    for entry in published {
+                        transaction.setData(entry.data, forDocument: entry.document)
+                    }
+                    for document in documents {
+                        transaction.updateData(decision, forDocument: document)
+                    }
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                }
+                return nil
+            }
         } catch {
             throw ReviewError(error)
         }
@@ -194,10 +216,10 @@ final class ReviewQueue {
 
     @ObservationIgnored private var listener: ListenerRegistration?
 
-    var reports: [ReviewItem] { items.filter { $0.kind == .report } }
-    var quizzes: [ReviewItem] { items.filter { $0.kind == .quiz } }
+    /// Everything waiting, with reports of the same question in one group.
+    var groups: [ReviewGroup] { ReviewGroup.grouping(items) }
 
-    func item(_ id: String) -> ReviewItem? { items.first { $0.id == id } }
+    func group(_ id: String) -> ReviewGroup? { groups.first { $0.id == id } }
 
     func startListening() {
         guard listener == nil else { return }

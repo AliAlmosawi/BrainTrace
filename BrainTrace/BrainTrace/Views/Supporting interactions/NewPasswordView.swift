@@ -92,7 +92,7 @@ struct NewPasswordView: View {
                     Button {
                         save()
                     } label: {
-                        if isSaving { ProgressView().tint(.white) } else { Text("Update password") }
+                        if isSaving { ProgressView().tint(.btActionInk) } else { Text("Update password") }
                     }
                     .buttonStyle(BTPrimaryButtonStyle())
                     .disabled(!canSave)

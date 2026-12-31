@@ -278,34 +278,11 @@ struct PracticeOptionCard: View {
     }
 
     private var badgeText: Color {
-        look == .selected ? Color.btPrimary : Color.white
+        look == .selected ? Color.btPrimary : Color.btOnPrimary
     }
 }
 
 // MARK: - Buttons
-struct BPPrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.vertical, 15)
-            .frame(maxWidth: .infinity)
-            .background(Capsule().fill(LinearGradient.btButton))
-            .shadow(color: Color.btButtonStart.opacity(0.35), radius: 10, y: 6)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-    }
-}
-
-struct BPSecondaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.btPrimary)
-            .padding(.vertical, 15)
-            .frame(maxWidth: .infinity)
-            .background(Capsule().fill(Color.btSurface))
-            .overlay(Capsule().stroke(Color.btHairline, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.7 : 1)
-    }
-}
+// The same buttons as the rest of the app (Theme.swift).
+typealias BPPrimaryButtonStyle = BTPrimaryButtonStyle
+typealias BPSecondaryButtonStyle = BTSecondaryButtonStyle

@@ -43,11 +43,8 @@ struct RankingsView: View {
                 if viewModel.audience == .friends {
                     ShareLink(item: "Join me on Brain Trace! Add \(viewModel.profile.handle) to compete.") {
                         Text("Invite friends")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.btPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Color.btMint, in: RoundedRectangle(cornerRadius: 14))
                     }
+                    .buttonStyle(BTSecondaryButtonStyle())
                 }
             }
             .btReadableWidth()
@@ -96,10 +93,7 @@ struct RankingsView: View {
                 Button(action: addFriend) {
                     if isAddingFriend { ProgressView() } else { Text("Add") }
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 64, height: 44)
-                .background(LinearGradient.btButton, in: Capsule())
+                .buttonStyle(BTSmallButtonStyle(kind: .primary))
                 .disabled(friendHandle.trimmingCharacters(in: .whitespaces).isEmpty || isAddingFriend)
             }
             if let friendError {
@@ -145,7 +139,7 @@ struct RankingsView: View {
                 Button { viewModel.audience = audience } label: {
                     Text(audience.rawValue)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(viewModel.audience == audience ? .white : Color.btPrimary)
+                        .foregroundStyle(viewModel.audience == audience ? Color.btOnPrimary : Color.btPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(viewModel.audience == audience ? Color.btPrimary : Color.btMint,
@@ -257,18 +251,15 @@ struct PeriodPickerSheet: View {
 
             HStack(spacing: 10) {
                 Button("Cancel") { dismiss() }
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(Color.btMint, in: Capsule())
-                    .foregroundStyle(Color.btPrimary)
+                    .buttonStyle(BTSecondaryButtonStyle())
                 Button("Apply \(pending.shortName)") {
                     selected = pending
                     dismiss()
                 }
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(LinearGradient.btButton, in: Capsule())
-                .foregroundStyle(.white)
+                .buttonStyle(BTPrimaryButtonStyle())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             }
-            .font(.subheadline.weight(.semibold))
         }
         .padding(20)
         .onAppear { pending = selected }

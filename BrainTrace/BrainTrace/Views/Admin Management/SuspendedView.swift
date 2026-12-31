@@ -96,7 +96,7 @@ struct SuspendedView: View {
             if let errorMessage { BTErrorText(message: errorMessage) }
 
             Button(action: send) {
-                if isSending { ProgressView().tint(.white) } else { Text("Send to the admins") }
+                if isSending { ProgressView().tint(.btActionInk) } else { Text("Send to the admins") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(isSending || trimmedMessage.isEmpty)

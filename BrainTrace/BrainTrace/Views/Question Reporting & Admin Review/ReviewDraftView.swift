@@ -11,7 +11,9 @@
 import SwiftUI
 
 struct ReviewDraftView: View {
-    let item: ReviewItem
+    let group: ReviewGroup
+    /// false once it has left the queue, because an admin decided on it.
+    let isOpen: Bool
 
     @Environment(\.dismiss) private var dismiss
 
@@ -19,19 +21,28 @@ struct ReviewDraftView: View {
     @State private var note = ""
     @State private var editing: ReviewQuestion?
     @State private var isSaving = false
+    @State private var isDone = false
+    /// The questions as they were when this opened, to know if the admin changed something.
+    @State private var original: [ReviewQuestion]
     @State private var errorMessage: String?
     @State private var confirm: ReviewStatus?
 
     private let letters = ["A", "B", "C", "D", "E", "F"]
 
-    init(item: ReviewItem) {
-        self.item = item
-        _questions = State(initialValue: item.questions)
+    init(group: ReviewGroup, isOpen: Bool = true) {
+        self.group = group
+        self.isOpen = isOpen
+        let questions = group.lead.questions
+        _questions = State(initialValue: questions)
+        _original = State(initialValue: questions)
     }
 
-    private var isReport: Bool { item.kind == .report }
+    private var item: ReviewItem { group.lead }
+    private var isReport: Bool { group.isReport }
+    /// Another admin decided while this one was still reading.
+    private var handledByOther: Bool { !isOpen && !isSaving && !isDone }
     private var allComplete: Bool { !questions.isEmpty && questions.allSatisfy(\.isComplete) }
-    private var edited: Bool { questions != item.questions }
+    private var edited: Bool { questions != original }
     /// A report can only be marked as fixed once something was changed.
     private var canApprove: Bool { allComplete && (!isReport || edited) }
     private var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -44,13 +55,15 @@ struct ReviewDraftView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
 
+                    if handledByOther { handledCard }
+
                     if isReport { reportCard }
 
                     ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
                         questionCard(question, number: index + 1)
                     }
 
-                    decisionSection
+                    if !handledByOther { decisionSection }
                 }
                 .btReadableWidth()
                 .padding()
@@ -90,15 +103,15 @@ struct ReviewDraftView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            BTEyebrow(text: item.kindLabel.uppercased())
+            BTEyebrow(text: isReport ? "REPORTED QUESTION" : item.kindLabel.uppercased())
             // Reports show the whole question (the stored title is shortened for the list).
             Text(item.kind == .report ? (item.questions.first?.text ?? item.title) : item.title)
                 .font(.title2.bold())
                 .foregroundStyle(Color.btInk)
-            Text(item.metaLine)
+            Text(group.metaLine)
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
-            Text("From \(item.submitterName) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
+            Text("\(group.items.count > 1 ? "First reported by" : "From") \(item.submitterName) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
         }
@@ -106,11 +119,21 @@ struct ReviewDraftView: View {
 
     private var reportCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(item.reason?.label ?? "Reported", systemImage: "flag.fill")
+            Label(group.reportedByText, systemImage: "flag.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.bpRoseText)
-            if !item.note.isEmpty {
-                Text("“\(item.note)”")
+            ForEach(group.reasons, id: \.reason) { entry in
+                HStack {
+                    Text(entry.reason.label)
+                    Spacer()
+                    if group.items.count > 1 { Text("\(entry.count)").bold() }
+                }
+                .font(.footnote)
+                .foregroundStyle(Color.btInk)
+                .accessibilityElement(children: .combine)
+            }
+            ForEach(group.items.filter { !$0.note.isEmpty }) { report in
+                Text("“\(report.note)”" + (group.items.count > 1 ? " (\(report.submitterName))" : ""))
                     .font(.footnote)
                     .foregroundStyle(Color.btInk)
             }
@@ -118,6 +141,22 @@ struct ReviewDraftView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.bpRose))
+    }
+
+    private var handledCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Another admin already handled this", systemImage: "checkmark.seal.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.btPrimary)
+            Text("Your changes weren't saved.")
+                .font(.footnote)
+                .foregroundStyle(Color.btMuted)
+            Button("Back to the queue") { dismiss() }
+                .buttonStyle(BTSecondaryButtonStyle())
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.btCardTint))
     }
 
     private func questionCard(_ question: ReviewQuestion, number: Int) -> some View {
@@ -130,6 +169,7 @@ struct ReviewDraftView: View {
                 Button("Edit") { editing = question }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.btPrimary)
+                    .disabled(handledByOther)
             }
             Text(question.text)
                 .font(.headline)
@@ -185,14 +225,14 @@ struct ReviewDraftView: View {
             Button {
                 confirm = .approved
             } label: {
-                if isSaving { ProgressView().tint(.white) }
+                if isSaving { ProgressView().tint(.btActionInk) }
                 else { Text(isReport ? "Mark as fixed" : "Approve quiz") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(isSaving || !canApprove)
             .opacity(canApprove ? 1 : 0.5)
 
-            Button(isReport ? "Dismiss report" : "Send back for changes") {
+            Button(isReport ? (group.items.count > 1 ? "Dismiss all \(group.items.count) reports" : "Dismiss report") : "Send back for changes") {
                 confirm = .rejected
             }
             .buttonStyle(BTSecondaryButtonStyle())
@@ -210,10 +250,14 @@ struct ReviewDraftView: View {
 
     // MARK: Actions
 
+    private var reportsText: String {
+        group.items.count > 1 ? "all \(group.items.count) reports" : "this report"
+    }
+
     private var confirmTitle: String {
         switch confirm {
-        case .approved: isReport ? "Mark this report as fixed?" : "Approve this quiz?"
-        case .rejected: isReport ? "Dismiss this report?" : "Send this quiz back?"
+        case .approved: isReport ? "Mark \(reportsText) as fixed?" : "Approve this quiz?"
+        case .rejected: isReport ? "Dismiss \(reportsText)?" : "Send this quiz back?"
         default: ""
         }
     }
@@ -230,7 +274,8 @@ struct ReviewDraftView: View {
         errorMessage = nil
         Task {
             do {
-                try await ReviewService.decide(item, status: status, questions: questions, note: note)
+                try await ReviewService.decide(group, status: status, questions: questions, note: note)
+                isDone = true
                 dismiss()
             } catch {
                 errorMessage = ReviewError(error).localizedDescription
@@ -304,4 +349,32 @@ private struct ReviewQuestionEditor: View {
     }
 
     private func letter(_ i: Int) -> String { i < letters.count ? letters[i] : "?" }
+}
+
+// MARK: - Previews (made-up reports, no Firebase)
+
+private func previewGroup() -> ReviewGroup {
+    let question = ReviewQuestion(text: "Which planet is closest to the Sun?",
+                                  options: ["Venus", "Mercury", "Earth", "Mars"],
+                                  correctIndex: 0, explanation: "It orbits at about 58 million km.")
+    let reports: [(name: String, reason: ReportReason, note: String)] = [
+        ("Maya", .wrongAnswer, "It's Mercury, not Venus."), ("Jules", .wrongAnswer, ""), ("Omar", .typo, "")
+    ]
+    let items = reports.compactMap { report in
+        ReviewItem(id: "report-\(report.name)", data: [
+            "kind": "report", "status": "open", "title": question.text, "subject": "Science", "level": 1,
+            "source": report.name == "Omar" ? "Practice" : "Room BT7K2P", "questions": [question.firestoreData],
+            "reason": report.reason.rawValue, "note": report.note,
+            "submittedBy": report.name, "submitterName": report.name
+        ])
+    }
+    return ReviewGroup.grouping(items)[0]
+}
+
+#Preview("Reported by 3") {
+    NavigationStack { ReviewDraftView(group: previewGroup()) }
+}
+
+#Preview("Handled by another admin") {
+    NavigationStack { ReviewDraftView(group: previewGroup(), isOpen: false) }
 }

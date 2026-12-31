@@ -38,9 +38,21 @@ struct RemoteStanding: Identifiable {
 enum LeaderboardService {
     private static var collection: CollectionReference { Firestore.firestore().collection("leaderboard") }
 
+    /// Seasons are the same months for everyone, also on a phone set to another calendar (e.g. Hijri).
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    /// "December"
+    static func monthName(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(calendar: calendar).month(.wide))
+    }
+
     /// "2026-12"
     static func monthKey(_ date: Date) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month], from: date)
+        let parts = calendar.dateComponents([.year, .month], from: date)
         return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
     }
 

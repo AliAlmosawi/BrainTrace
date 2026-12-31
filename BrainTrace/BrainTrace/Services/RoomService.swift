@@ -298,6 +298,12 @@ final class RoomSession {
         await send(["players.\(userID).answers": answers])
     }
 
+    /// Hands in your answers and finishes, in one write, so a lost connection can't split them.
+    func finish(with answers: [Int]) async {
+        await send(["players.\(userID).answers": answers,
+                    "players.\(userID).finished": true])
+    }
+
     func finish() async {
         await send(["players.\(userID).finished": true])
     }
@@ -372,7 +378,8 @@ final class RoomSession {
 enum RoomSettler {
     /// The room on screen right now. It saves its own result.
     static var openRoom: String?
-    private static var isRunning = false
+    /// The account whose rooms are being checked. Another account can start its own check.
+    private static var runningFor: String?
 
     // Room code → the id its match has (or will get) in your history.
     private static func key(_ userID: String) -> String { "braintrace.room.pending.\(userID)" }
@@ -434,10 +441,10 @@ enum RoomSettler {
 
     /// Checks the remembered rooms until each one is over. Runs once at a time.
     static func settle(userID: String) {
-        guard !isRunning, !pending(userID).isEmpty else { return }
-        isRunning = true
+        guard runningFor != userID, !pending(userID).isEmpty else { return }
+        runningFor = userID
         Task {
-            defer { isRunning = false }
+            defer { if runningFor == userID { runningFor = nil } }
             while PlayerStore.shared.userID == userID {
                 for code in pending(userID).keys where code != openRoom {
                     guard let document = try? await Firestore.firestore().collection("rooms")

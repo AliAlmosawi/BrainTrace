@@ -121,7 +121,7 @@ struct PlayView: View {
                         joinRoom()
                     } label: {
                         if isJoining {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else {
                             Text("Join room")
                         }
@@ -199,6 +199,7 @@ struct PlayView: View {
 
     /// Quick play: finds or opens a public room, then opens its lobby.
     private func quickPlay() {
+        guard !isMatching else { return }      // Home's button can ask again while it's searching
         guard let uid = auth.user?.uid else {
             quickPlayError = RoomError.notSignedIn.localizedDescription
             return

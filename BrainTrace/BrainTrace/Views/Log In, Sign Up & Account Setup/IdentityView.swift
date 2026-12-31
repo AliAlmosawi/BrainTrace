@@ -106,7 +106,7 @@ struct IdentityView: View {
                     Button {
                         continueTapped()
                     } label: {
-                        if isClaiming { ProgressView().tint(.white) }
+                        if isClaiming { ProgressView().tint(.btActionInk) }
                         else { Text("Continue") }
                     }
                     .buttonStyle(BTPrimaryButtonStyle())

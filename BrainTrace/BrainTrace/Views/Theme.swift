@@ -4,7 +4,7 @@
 //
 //  Shared visual language for Brain Trace: colors, backgrounds,
 //  card styles and button styles.
-//  Light mode = "Sand & sea", Dark mode = "Deep ocean" (chosen from the style samples).
+//  Light mode = "Fresh mint", Dark mode = "Midnight blue" (colour choices F and B), on tiles.
 //
 
 import SwiftUI
@@ -37,7 +37,6 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
 // MARK: - Brand colors
 //
-// "Sand & sea" in Light mode and "Deep ocean" in Dark mode.
 // Every colour below switches by itself when the phone changes appearance,
 // so screens only ever use these names (never .white / .black for surfaces).
 
@@ -49,75 +48,72 @@ extension Color {
         })
     }
 
-    /// Sea teal used for buttons, icons, links and selected states.
-    static let btPrimary = Color(light: Color(red: 0.05, green: 0.55, blue: 0.62),
-                                 dark: Color(red: 0.13, green: 0.68, blue: 0.76))
+    /// Accent for icons, links and selected states: deep green by day, yellow at night.
+    static let btPrimary = Color(light: Color(hex: 0x17694F), dark: Color(hex: 0xFFC94D))
 
-    /// Deep sea used for dark hero cards (always with white text).
-    static let btPrimaryDark = Color(light: Color(red: 0.05, green: 0.40, blue: 0.55),
-                                     dark: Color(red: 0.06, green: 0.30, blue: 0.45))
+    /// Text and icons on top of `btPrimary`.
+    static let btOnPrimary = Color(light: Color(hex: 0xFFFFFF), dark: Color(hex: 0x1B1410))
 
-    /// Soft sea tint used behind icons, chips and light info cards.
-    static let btCardTint = Color(light: Color(red: 0.87, green: 0.94, blue: 0.93),
-                                  dark: Color(red: 0.10, green: 0.23, blue: 0.31))
+    /// Deep colour for hero cards (always with white text).
+    static let btPrimaryDark = Color(light: Color(hex: 0x17594A), dark: Color(hex: 0x2A4380))
 
-    /// Page background, top and bottom (sand, or the deep ocean at night).
-    static let btBgTop = Color(light: Color(red: 0.99, green: 0.96, blue: 0.90),
-                               dark: Color(red: 0.05, green: 0.12, blue: 0.21))
-    static let btBgBottom = Color(light: Color(red: 0.98, green: 0.94, blue: 0.86),
-                                  dark: Color(red: 0.04, green: 0.10, blue: 0.18))
+    /// Soft tint behind icons, chips and light info cards.
+    static let btCardTint = Color(light: Color(hex: 0xD6F4E4), dark: Color(hex: 0x304B8C))
+
+    /// Page background, top and bottom.
+    static let btBgTop = Color(light: Color(hex: 0xF1FCF6), dark: Color(hex: 0x1A2A52))
+    static let btBgBottom = Color(light: Color(hex: 0xE1F7EB), dark: Color(hex: 0x111C3A))
 
     /// Cards, rows, fields and sheets.
-    static let btSurface = Color(light: Color(red: 1.00, green: 0.99, blue: 0.96),
-                                 dark: Color(red: 0.08, green: 0.17, blue: 0.27))
+    static let btSurface = Color(light: Color(hex: 0xFFFFFF), dark: Color(hex: 0x24396E))
+
+    /// The big tile at the top of a tab, with the mascot.
+    static let btTile = Color(light: Color(hex: 0xB4EBCF), dark: Color(hex: 0x2F4A8A))
 
     /// Headings and body text.
-    static let btInk = Color(light: Color(red: 0.30, green: 0.22, blue: 0.14),
-                             dark: Color(red: 0.94, green: 0.97, blue: 0.99))
+    static let btInk = Color(light: Color(hex: 0x123D30), dark: Color(hex: 0xF3F6FF))
 
     /// Captions and footnotes.
-    static let btMuted = Color(light: Color(red: 0.48, green: 0.41, blue: 0.33),
-                               dark: Color(red: 0.62, green: 0.70, blue: 0.77))
+    static let btMuted = Color(light: Color(hex: 0x476F60), dark: Color(hex: 0xB9C6E8))
 
-    /// Warm coral: trophies, streaks and the second accent.
-    static let btWarm = Color(light: Color(red: 0.93, green: 0.52, blue: 0.28),
-                              dark: Color(red: 1.00, green: 0.58, blue: 0.46))
-    /// Coral text on a coral tint (darker in Light mode so it stays readable).
-    static let btWarmText = Color(light: Color(red: 0.70, green: 0.34, blue: 0.13),
-                                  dark: Color(red: 1.00, green: 0.68, blue: 0.56))
-    static let btWarmTint = Color(light: Color(red: 0.99, green: 0.90, blue: 0.82),
-                                  dark: Color(red: 0.27, green: 0.19, blue: 0.21))
+    /// Trophies, streaks and the second accent.
+    static let btWarm = Color(light: Color(hex: 0xC94F2B), dark: Color(hex: 0xFFAE57))
+
+    /// Text on the warm tint.
+    static let btWarmText = Color(light: Color(hex: 0x8F3A1C), dark: Color(hex: 0xFFD9A8))
+    static let btWarmTint = Color(light: Color(hex: 0xFFE3D8), dark: Color(hex: 0x4A3F66))
 
     /// Wrong answers and errors.
-    static let btDanger = Color(light: Color(red: 0.78, green: 0.27, blue: 0.24),
-                                dark: Color(red: 1.00, green: 0.47, blue: 0.43))
-    static let btDangerTint = Color(light: Color(red: 0.98, green: 0.88, blue: 0.85),
-                                    dark: Color(red: 0.30, green: 0.14, blue: 0.17))
+    static let btDanger = Color(light: Color(hex: 0xB53227), dark: Color(hex: 0xFFA196))
+    static let btDangerTint = Color(light: Color(hex: 0xFFE1DC), dark: Color(hex: 0x5C2B4A))
 
     /// Thin outlines and card shadows.
-    static let btHairline = Color(light: Color(red: 0.30, green: 0.22, blue: 0.14).opacity(0.10),
-                                  dark: Color.white.opacity(0.08))
-    static let btShadow = Color(light: Color(red: 0.35, green: 0.25, blue: 0.10).opacity(0.10),
-                                dark: Color.black.opacity(0.35))
+    static let btHairline = Color(light: Color(hex: 0x123D30).opacity(0.12), dark: Color(hex: 0xF3F6FF).opacity(0.12))
+    static let btShadow = Color(light: Color(hex: 0x0B3D2C).opacity(0.1), dark: Color(hex: 0x000000).opacity(0.3))
 
-    /// Header gradient (top-leading → bottom-trailing).
-    static let btHeroStart = Color(light: Color(red: 0.10, green: 0.70, blue: 0.75),
-                                   dark: Color(red: 0.08, green: 0.55, blue: 0.70))
-    static let btHeroEnd = Color(light: Color(red: 0.05, green: 0.40, blue: 0.55),
-                                 dark: Color(red: 0.03, green: 0.18, blue: 0.35))
+    /// Hero card gradient (top-leading → bottom-trailing).
+    static let btHeroStart = Color(light: Color(hex: 0x1F7A5E), dark: Color(hex: 0x3A5CAE))
+    static let btHeroEnd = Color(light: Color(hex: 0x115040), dark: Color(hex: 0x213468))
 
-    /// Main button gradient (leading → trailing).
-    static let btButtonStart = Color(light: Color(red: 0.10, green: 0.70, blue: 0.75),
-                                     dark: Color(red: 0.15, green: 0.78, blue: 0.84))
-    static let btButtonEnd = Color(light: Color(red: 0.05, green: 0.42, blue: 0.58),
-                                   dark: Color(red: 0.05, green: 0.48, blue: 0.68))
+    /// Lamplight behind the mascot.
+    static let btLamp = Color(light: Color(hex: 0xF9FFD0).opacity(0.9), dark: Color(hex: 0xFFD98A).opacity(0.5))
+
+    /// Main buttons and the Quick play tile, with their text.
+    static let btAction = Color(light: Color(hex: 0xBFE95A), dark: Color(hex: 0xFFC94D))
+    static let btActionInk = Color(light: Color(hex: 0x16301F), dark: Color(hex: 0x1B1410))
+
+    /// The Create room and Join room tiles, with their text.
+    static let btCreate = Color(light: Color(hex: 0xFF8C6E), dark: Color(hex: 0xCF4836))
+    static let btCreateInk = Color(light: Color(hex: 0x2B120A), dark: Color(hex: 0xFFFFFF))
+    static let btJoin = Color(light: Color(hex: 0x4CC3E6), dark: Color(hex: 0x3A9BD9))
+    static let btJoinInk = Color(light: Color(hex: 0x08222C), dark: Color(hex: 0x0A1626))
+
+    /// Second button.
+    static let btButtonSoft = Color(light: Color(hex: 0x9BDFBE), dark: Color(hex: 0x4263B5))
+    static let btButtonSoftInk = Color(light: Color(hex: 0x0F3D2E), dark: Color(hex: 0xFFFFFF))
 }
 
 extension LinearGradient {
-    /// Main button fill.
-    @MainActor static var btButton: LinearGradient {
-        LinearGradient(colors: [.btButtonStart, .btButtonEnd], startPoint: .leading, endPoint: .trailing)
-    }
     /// Header fill.
     @MainActor static var btHero: LinearGradient {
         LinearGradient(colors: [.btHeroStart, .btHeroEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -146,7 +142,7 @@ extension View {
 
 // MARK: - Page background
 
-/// Sand (Light) or deep ocean (Dark), used behind every screen.
+/// Mint (Light) or midnight blue (Dark), used behind every screen.
 struct BrainTraceBackground: View {
     var body: some View {
         LinearGradient(
@@ -160,72 +156,42 @@ struct BrainTraceBackground: View {
 
 // MARK: - Header
 
-/// The wavy bottom edge of the header; filled with the page colour.
-struct BTWaveEdge: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height
-        var path = Path()
-        path.move(to: CGPoint(x: 0, y: h))
-        path.addLine(to: CGPoint(x: 0, y: h * 0.5))
-        for x in stride(from: 0, through: w, by: 4) {
-            path.addLine(to: CGPoint(x: x, y: h * 0.5 + sin(x / w * .pi * 3) * h * 0.28))
-        }
-        path.addLine(to: CGPoint(x: w, y: h))
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Sea-coloured header with bubbles and a wave at the bottom.
-/// Put it at the top of a ScrollView that ignores the top safe area.
-/// Content below can overlap it with a negative top padding.
+/// The big rounded tile at the top of the main tab screens, with the mascot reading in lamplight.
+/// Put it at the top of a ScrollView that ignores the top safe area. Keep text clear of the
+/// mascot with `.padding(.trailing, …)`.
 struct BTHeroHeader<Content: View>: View {
-    var bottomSpace: CGFloat = 110
+    var mascotWidth: CGFloat = 124
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
-            .foregroundStyle(.white)
-            .frame(maxWidth: 720, alignment: .leading) // lines up with the content column on iPad
-            .padding(.horizontal, 20)
-            .padding(.top, 62)
-            .padding(.bottom, bottomSpace)
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(Color.btInk)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
             .background {
-                ZStack {
-                    LinearGradient.btHero
-                    BTBubbles()
-                }
+                // Overlays, so the glow and mascot never make the tile bigger than its text.
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color.btTile)
+                    .overlay(alignment: .bottomTrailing) {
+                        MascotGlow()
+                            .frame(width: mascotWidth * 2, height: mascotWidth * 2)
+                            .offset(x: mascotWidth * 0.45, y: mascotWidth * 0.55)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        // The bottom of its book is hidden behind the tile's edge.
+                        AnimatedMascot(width: mascotWidth)
+                            .offset(x: -8, y: mascotWidth * 0.14)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             }
-            .overlay(alignment: .bottom) {
-                ZStack(alignment: .bottom) {
-                    BTWaveEdge().fill(Color.btBgTop.opacity(0.3)).frame(height: 76).offset(y: -8)
-                    BTWaveEdge().fill(Color.btBgTop).frame(height: 64)
-                }
-                .accessibilityHidden(true)
-            }
+            .padding(.horizontal, 16)
+            .btReadableWidth()
+            .padding(.top, 62)
+            .padding(.bottom, 16)
     }
 }
 
-/// A few faint rings on the right of the header (decoration only).
-struct BTBubbles: View {
-    var body: some View {
-        let rings: [(x: CGFloat, y: CGFloat, size: CGFloat)] = [
-            (150, 40, 64), (95, 80, 24), (-150, 90, 14), (165, -70, 22), (40, -95, 12)
-        ]
-        ZStack {
-            ForEach(rings.indices, id: \.self) { i in
-                Circle()
-                    .stroke(Color.white.opacity(0.16), lineWidth: 3)
-                    .frame(width: rings[i].size, height: rings[i].size)
-                    .offset(x: rings[i].x, y: rings[i].y)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Sea header for the main tab screens: app name, an optional eyebrow,
+/// Top tile for the main tab screens: app name, an optional eyebrow,
 /// a big title and a line under it. Use inside a ScrollView that ignores
 /// the top safe area, with the navigation bar hidden.
 struct BTPageHeader<Trailing: View>: View {
@@ -236,23 +202,23 @@ struct BTPageHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        BTHeroHeader(bottomSpace: 64) {
-            VStack(alignment: .leading, spacing: 14) {
+        BTHeroHeader {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     if let onBack {
                         Button(action: onBack) {
                             Image(systemName: "chevron.left")
                                 .font(.headline)
-                                .frame(width: 36, height: 36)
-                                .background(.white.opacity(0.18), in: Circle())
+                                .frame(width: 44, height: 44)
+                                .background(Color.btSurface.opacity(0.7), in: Circle())
                         }
                         .accessibilityLabel("Back")
                     }
-                    Label("Brain Trace", systemImage: "brain.head.profile")
+                    Text("Brain Trace")
                         .font(.caption.weight(.heavy))
                         .textCase(.uppercase)
                         .tracking(1.2)
-                        .opacity(0.85)
+                        .opacity(0.75)
                     Spacer()
                     trailing()
                 }
@@ -262,18 +228,20 @@ struct BTPageHeader<Trailing: View>: View {
                         Text(eyebrow)
                             .font(.caption.weight(.bold))
                             .tracking(1.2)
-                            .opacity(0.8)
+                            .opacity(0.75)
                     }
                     Text(title)
-                        .font(.largeTitle.weight(.bold))
+                        .font(.title.weight(.heavy))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle {
                         Text(subtitle)
                             .font(.subheadline)
-                            .opacity(0.85)
+                            .opacity(0.8)
                     }
                 }
+                .frame(minHeight: 84, alignment: .topLeading)
+                .padding(.trailing, 122)      // the mascot's place
             }
         }
     }
@@ -285,53 +253,38 @@ extension BTPageHeader where Trailing == EmptyView {
     }
 }
 
-/// Small see-through pill button for the sea header (e.g. "Settings").
-struct BTHeaderButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.white.opacity(configuration.isPressed ? 0.28 : 0.18), in: Capsule())
-    }
-}
-
 extension View {
-    /// Sea-gradient card with white text, for the big card at the top of a screen.
-    func btHeroCard(radius: CGFloat = 20, padding: CGFloat = 16) -> some View {
+    /// Deep-coloured card with white text, for the big card at the top of a screen.
+    func btHeroCard(radius: CGFloat = 26, padding: CGFloat = 16) -> some View {
         self
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
             .background {
-                ZStack(alignment: .topTrailing) {
-                    LinearGradient.btHero
-                    Circle()
-                        .stroke(Color.white.opacity(0.14), lineWidth: 3)
-                        .frame(width: 70, height: 70)
-                        .offset(x: 22, y: -18)
-                    Circle()
-                        .stroke(Color.white.opacity(0.12), lineWidth: 2)
-                        .frame(width: 22, height: 22)
-                        .offset(x: -48, y: 22)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .shadow(color: Color.btHeroEnd.opacity(0.3), radius: 12, y: 6)
-                .accessibilityHidden(true)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(LinearGradient.btHero)
+                    .accessibilityHidden(true)
             }
+    }
+
+    /// Colourful tile (Home). Fills the space it's given.
+    func btTile(_ color: Color, ink: Color) -> some View {
+        self
+            .foregroundStyle(ink)
+            .multilineTextAlignment(.leading)
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(color).btSoftShadow(radius: 6, y: 3))
+            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }
 
-/// White circle icon with a small sea-coloured symbol, used in headers.
-struct BTHeroBadge: View {
-    let systemImage: String
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(Color.btHeroEnd)
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(.white))
-            .accessibilityHidden(true)
+/// Tiles shrink a little while pressed.
+struct BTTileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -340,7 +293,7 @@ struct BTHeroBadge: View {
 /// Soft tinted card used for info boxes and grouped rows.
 struct BTCard<Content: View>: View {
     var tint: Color = .btCardTint
-    var corner: CGFloat = 20
+    var corner: CGFloat = 24
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -356,38 +309,95 @@ struct BTCard<Content: View>: View {
 
 // MARK: - Button styles
 
-/// Primary button: sea-gradient capsule with a white label and a soft glow.
-struct BTPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
+/// The look of every button: a flat capsule with a soft shadow.
+/// The styles below use it; use `.btButtonFace(…)` for a label that only looks like a button.
+struct BTButtonFace: ViewModifier {
+    enum Kind {
+        case primary        // lime by day, yellow at night
+        case secondary      // quieter
+        case destructive    // light red
+    }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(Capsule().fill(LinearGradient.btButton))
-            .shadow(color: Color.btButtonStart.opacity(isEnabled ? 0.35 : 0), radius: 10, y: 6)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.9 : 1.0)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    let kind: Kind
+    var isSmall = false
+    var isPressed = false
+
+    private var colors: (fill: Color, ink: Color) {
+        switch kind {
+        case .primary:     (.btAction, .btActionInk)
+        case .secondary:   (.btButtonSoft, .btButtonSoftInk)
+        case .destructive: (Color(red: 0.99, green: 0.84, blue: 0.81), Color(red: 0.60, green: 0.14, blue: 0.12))
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(colors.ink)
+            .background {
+                Capsule().fill(colors.fill)
+                    .shadow(color: .btShadow, radius: isSmall ? 2 : 6, y: isSmall ? 1 : 3)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Capsule())
+            .scaleEffect(isPressed ? 0.98 : 1)
+            .opacity(isPressed ? 0.88 : 1)
+            .animation(.easeOut(duration: 0.15), value: isPressed)
     }
 }
 
-/// Secondary button: card-coloured capsule with a sea label.
+extension View {
+    /// Makes a label look like one of the app's buttons.
+    func btButtonFace(_ kind: BTButtonFace.Kind, isSmall: Bool = false, isPressed: Bool = false) -> some View {
+        modifier(BTButtonFace(kind: kind, isSmall: isSmall, isPressed: isPressed))
+    }
+}
+
+/// Primary button: the action colour with a dark label.
+struct BTPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.bold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 17)
+            .padding(.horizontal, 12)
+            .btButtonFace(.primary, isPressed: configuration.isPressed)
+    }
+}
+
+/// Secondary button: quieter colour.
 struct BTSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .foregroundStyle(Color.btPrimary)
+            .font(.headline.weight(.bold))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(Capsule().fill(Color.btSurface))
-            .overlay(Capsule().stroke(Color.btHairline, lineWidth: 1))
-            .btSoftShadow(radius: 6, y: 3)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .padding(.vertical, 16)
+            .padding(.horizontal, 12)
+            .btButtonFace(.secondary, isPressed: configuration.isPressed)
+    }
+}
+
+/// For actions that end something for good, like cancelling a tournament.
+struct BTDestructiveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.bold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .padding(.horizontal, 12)
+            .btButtonFace(.destructive, isPressed: configuration.isPressed)
+    }
+}
+
+/// Small button that is only as wide as its label ("Settings", "Copy", "Add").
+struct BTSmallButtonStyle: ButtonStyle {
+    var kind: BTButtonFace.Kind = .secondary
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.bold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .btButtonFace(kind, isSmall: true, isPressed: configuration.isPressed)
     }
 }
 
@@ -557,7 +567,7 @@ struct BTSectionTitle: View {
 
 // MARK: - Action tile
 
-/// Card tile with a round sea icon, used for shortcuts.
+/// Card tile with a round icon, used for shortcuts.
 /// Wrap it in a Button / NavigationLink with `.buttonStyle(.plain)`.
 struct BTActionTile: View {
     let icon: String
@@ -568,7 +578,7 @@ struct BTActionTile: View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: icon)
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.btOnPrimary)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.btPrimary))
             VStack(alignment: .leading, spacing: 2) {
@@ -583,7 +593,7 @@ struct BTActionTile: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.btSurface)
                 .btSoftShadow()
         )
@@ -635,7 +645,7 @@ struct BTRowGroup<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.btSurface)
                 .btSoftShadow()
         )

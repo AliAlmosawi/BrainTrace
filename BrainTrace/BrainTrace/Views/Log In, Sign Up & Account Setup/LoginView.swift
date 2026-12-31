@@ -112,7 +112,7 @@ struct LoginView: View {
                         logIn()
                     } label: {
                         if isLoading {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else {
                             Text("Log in")
                         }

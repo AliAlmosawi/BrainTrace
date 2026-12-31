@@ -19,7 +19,7 @@ struct ApprovedQuestionsView: View {
     private var subjects: [(subject: QuizSubject, questions: [PooledQuestion])] {
         QuizSubject.allCases.compactMap { subject in
             let questions = pool.approved.values
-                .filter { $0.subject == subject || QuestionPool.isFixOfBuiltIn($0.key) && subject == .logic }
+                .filter { QuestionPool.subject(of: $0) == subject }
                 .sorted { $0.level != $1.level ? $0.level < $1.level : $0.text < $1.text }
             return questions.isEmpty ? nil : (subject, questions)
         }
@@ -105,7 +105,7 @@ struct ApprovedQuestionsView: View {
                                ? question.options[question.correctIndex] : "?"))
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
-            Text(isFix ? "Fixed built-in question · Level \(question.level)" : "Level \(question.level)")
+            Text((isFix ? "Fixed built-in question · " : "") + Difficulty.title(for: question.level))
                 .font(.caption)
                 .foregroundStyle(Color.btMuted)
             Button(isFix ? "Undo fix" : "Remove from game") { pendingRemoval = question }

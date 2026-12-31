@@ -202,7 +202,7 @@ struct CreateRoomView: View {
                         createRoom()
                     } label: {
                         if isCreating {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(.btActionInk)
                         } else {
                             Text("Create room")
                         }
@@ -340,7 +340,7 @@ struct CreateRoomView: View {
         } label: {
             Text("\(size)")
                 .font(.headline)
-                .foregroundStyle(isOn ? .white : Color.btInk)
+                .foregroundStyle(isOn ? Color.btOnPrimary : Color.btInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
                 .background(

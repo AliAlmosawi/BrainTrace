@@ -42,7 +42,7 @@ struct PlaySessionView: View {
             }
         }
         .announcesNewBadges()      // Feature 10: badges unlocked by the tournament
-        .hostsTournaments()        // moves rounds on (admins, or simulated players in Testing mode)
+        .hostsTournaments()        // moves rounds on
         .sheet(isPresented: $showBracket) {
             BracketView(tournamentID: tournamentID)
         }
@@ -538,6 +538,8 @@ private struct QuestionStage: View {
                     ProgressTrack(value: Double(number) / Double(max(total, 1)))
 
                     TournamentQuestionText(question: question)
+                        .btCard()
+                        .btMascotOnTop()
 
                     AnswerInputView(question: question, draft: $draft, onSubmitText: {
                         if draft.isReady(for: question) { submit() }
@@ -752,7 +754,7 @@ struct PodiumView: View {
             // Shared places in a knockout (e.g. two semi-final losers are both "3rd–4th").
             Text(standing?.placeText ?? ordinal(Int(medal) ?? 0))
                 .btFont(size: 16, weight: .bold)
-                .foregroundColor(.white)
+                .foregroundColor(Color.btOnPrimary)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .background(RoundedRectangle(cornerRadius: 12)

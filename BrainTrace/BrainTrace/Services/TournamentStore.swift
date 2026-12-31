@@ -112,8 +112,11 @@ final class TournamentStore {
 
     /// Called whenever the Firebase account or the player's name changes.
     func setCurrentUser(id: String?, name: String) {
+        let isNewAccount = id != currentUserID
         currentUserID = id
         currentUserName = name
+        // The planned alerts belong to the account that was signed in before.
+        if isNewAccount, isOnline { Task { await rescheduleStartAlerts() } }
         if id != nil { startListening() }
         if let id, players[id] != nil, players[id]?.name != name {
             players[id]?.name = name
@@ -472,7 +475,6 @@ final class TournamentStore {
     /// tournament goes first; other admins step in 5 seconds later.
     func autoAdvance(_ tournament: Tournament, now: Date = Date()) {
         guard let t = self.tournament(tournament.id), !t.isCancelled, !t.isComplete else { return }
-        if let round = t.openRound, now >= round.startedAt { playSimulatedPlayers(in: t, round: round, now: now) }
         let isMine = t.createdByID.isEmpty || t.createdByID == currentUserID
         guard isDue(t, now: now, lag: isMine ? 0 : 5) else { return }
         if t.hasStarted { closeRound(t) } else { try? startTournament(t) }
@@ -502,7 +504,7 @@ final class TournamentStore {
     /// joined starts the tournament on time and moves its rounds on. Nothing shows on screen.
     func autoAdvanceAsPlayer(now: Date = Date()) {
         guard db != nil else { return }
-        for t in tournaments where t.phase(at: now) == .live && canHelpRun(t) && !localOnlyIDs.contains(t.id) {
+        for t in tournaments where t.phase(at: now) == .live && canHelpRun(t) {
             guard !advancing.contains(t.id), now >= nextTry[t.id] ?? .distantPast,
                   isDue(t, now: now, lag: playerLag) else { continue }
             advancing.insert(t.id)
@@ -550,43 +552,8 @@ final class TournamentStore {
         }
     }
 
-    // MARK: Simulated players (Testing mode)
-
-    /// Pretend players for trying a tournament alone. They live only on this phone
-    /// (never in Firestore) and answer each round by themselves.
-    nonisolated static let simulatedPrefix = "sim-"
-    nonisolated static func isSimulated(_ playerID: String) -> Bool { playerID.hasPrefix(simulatedPrefix) }
-    private static let simulatedNames = ["Nova", "Atlas", "Pixel", "Echo", "Juniper", "Orbit", "Maple", "Comet",
-                                         "Sage", "Blaze", "River", "Quartz", "Willow", "Rocket", "Indigo", "Clover"]
-
-    var hasSimulatedPlayers: Bool { players.keys.contains(where: Self.isSimulated) }
-
-    func simulatedPlayerCount(in tournament: Tournament) -> Int {
-        joinedPlayerIDs(in: tournament).filter(Self.isSimulated).count
-    }
-
-    /// Adds up to `count` simulated players (stops when the tournament is full).
-    func addSimulatedPlayers(_ count: Int, to tournament: Tournament) throws {
-        guard let i = index(of: tournament.id) else { return }
-        let phase = tournaments[i].currentPhase
-        guard !tournaments[i].hasStarted, phase == .upcoming || phase == .lobbyOpen else { throw TournamentError.closed }
-        let room = tournaments[i].capacity - joinedPlayerIDs(in: tournaments[i]).count
-        guard room > 0 else { throw TournamentError.full }
-
-        let used = players.count
-        for n in 0..<min(count, room) {
-            let id = "\(Self.simulatedPrefix)\(UUID().uuidString.prefix(8))"
-            let base = Self.simulatedNames[(used + n) % Self.simulatedNames.count]
-            var entry = PlayerEntry(name: "\(base) (sim)")
-            entry.joinedIDs = [tournament.id]
-            players[id] = entry
-        }
-        refreshCount(i)
-        saveLocal()
-    }
-
     #if DEBUG
-    /// Previews only: you plus 7 simulated players, round 1 played (you won your duel),
+    /// Xcode previews only: you plus 7 made-up players, round 1 played (you won your duel),
     /// the semi-final under way. Kept offline, so previews never read or write Firestore.
     static func previewBracket(groupSize: Int = 2, youWin: Bool = true) -> TournamentStore {
         let store = TournamentStore()
@@ -602,78 +569,31 @@ final class TournamentStore {
             TournamentQuestion(kind: .trueFalse, text: "Statement \($0)", options: ["True", "False"], correctIndex: 0)
         }
         store.add(t)
-        try? store.addSimulatedPlayers(7, to: t)
+        for name in ["Nova", "Atlas", "Pixel", "Echo", "Juniper", "Orbit", "Maple"] {
+            var entry = PlayerEntry(name: name)
+            entry.joinedIDs = [t.id]
+            store.players["preview-\(name)"] = entry
+        }
         try? store.join(t)
         try? store.startTournament(t)
-        guard let round = store.tournament(t.id)?.openRound else { return store }
-        for (n, q) in store.tournament(t.id)!.questions(in: round).enumerated() {
-            _ = store.questionStart(for: q.id, in: t.id, round: 1)
-            store.submit(QuestionResponse(choice: youWin || n == 0 ? 0 : 1), for: q, in: t.id, round: 1)
-            store.advance(in: t.id, round: 1, questionCount: round.questionIDs.count)
+        guard let started = store.tournament(t.id), let round = started.openRound else { return store }
+        for id in round.playerIDs {
+            // You get all 3 right to win, or 1 to lose; everyone else gets 2.
+            let right = id == store.currentUserID ? (youWin ? 3 : 1) : 2
+            var play = RoundPlay()
+            for (n, question) in started.questions(in: round).enumerated() {
+                play.startedAt[question.id] = round.startedAt
+                play.responses[question.id] = QuestionResponse(choice: n < right ? 0 : 1,
+                                                               answeredAt: round.startedAt.addingTimeInterval(4))
+            }
+            play.currentIndex = round.questionIDs.count
+            play.isFinished = true
+            store.players[id]?.rounds[key(t.id, round.number)] = play
         }
-        store.autoAdvanceAll(now: Date().addingTimeInterval(120))
+        store.closeRound(started)
         return store
     }
     #endif
-
-    /// Takes the simulated players out again (only before the draw).
-    func removeSimulatedPlayers(from tournament: Tournament) {
-        guard let i = index(of: tournament.id), !tournaments[i].hasStarted else { return }
-        for id in players.keys where Self.isSimulated(id) {
-            players[id]?.joinedIDs.remove(tournament.id)
-            if players[id]?.joinedIDs.isEmpty == true { players[id] = nil }
-        }
-        refreshCount(i)
-        saveLocal()
-    }
-
-    /// Each simulated player has a steady pace (2–6 s a question) and skill (40–89% right),
-    /// and hands in the whole round once that time has passed.
-    private func playSimulatedPlayers(in tournament: Tournament, round: TournamentRound, now: Date) {
-        let questions = tournament.questions(in: round)
-        guard !questions.isEmpty else { return }
-        let key = Self.key(tournament.id, round.number)
-        var changed = false
-
-        for id in round.playerIDs where Self.isSimulated(id) {
-            guard var entry = players[id], entry.rounds[key]?.isFinished != true else { continue }
-            let seed = TournamentQuestion.stableHash(id)
-            let pace = min(2 + Double(seed % 5), Double(max(1, tournament.secondsPerQuestion - 1)))
-            guard now >= round.startedAt.addingTimeInterval(pace * Double(questions.count)) else { continue }
-            let skill = 0.4 + Double(seed % 50) / 100
-
-            var play = RoundPlay()
-            for (n, question) in questions.enumerated() {
-                let shownAt = round.startedAt.addingTimeInterval(pace * Double(n))
-                let roll = Double(TournamentQuestion.stableHash("\(id)-\(question.id)") % 100) / 100
-                var response = Self.simulatedAnswer(to: question, correct: roll < skill)
-                response.answeredAt = shownAt.addingTimeInterval(pace)
-                play.startedAt[question.id] = shownAt
-                play.responses[question.id] = response
-            }
-            play.currentIndex = questions.count
-            play.isFinished = true
-            entry.rounds[key] = play
-            players[id] = entry
-            changed = true
-        }
-        if changed { saveLocal() }
-    }
-
-    private static func simulatedAnswer(to question: TournamentQuestion, correct: Bool) -> QuestionResponse {
-        let count = max(question.options.count, 1)
-        switch question.kind {
-        case .multipleChoice, .trueFalse:
-            return QuestionResponse(choice: correct ? question.correctIndex : (question.correctIndex + 1) % count)
-        case .multiSelect:
-            let wrong = question.options.indices.first { !question.correctIndices.contains($0) } ?? 0
-            return QuestionResponse(choices: correct ? question.correctIndices.sorted() : [wrong])
-        case .fillBlank:
-            return QuestionResponse(text: correct ? (question.acceptedAnswers.first ?? "") : "not sure")
-        case .ordering:
-            return QuestionResponse(order: correct ? Array(question.options.indices) : question.shuffledOrder)
-        }
-    }
 
     private func makeRound(_ i: Int, number: Int, players: [String], startAt: Date) -> TournamentRound {
         let t = tournaments[i]
@@ -805,12 +725,6 @@ final class TournamentStore {
         tournaments[i].groupSize = min(4, max(2, groupSize))
         tournaments[i].questionsPerRound = max(1, questionsPerRound)
         tournaments[i].secondsPerQuestion = max(5, secondsPerQuestion)
-        save(tournament.id)
-    }
-
-    func reschedule(_ tournament: Tournament, to date: Date) {
-        guard let i = index(of: tournament.id) else { return }
-        tournaments[i].startsAt = date
         save(tournament.id)
     }
 
@@ -971,7 +885,7 @@ final class TournamentStore {
 
     // MARK: Results
 
-    /// Real results: everyone in the draw, placed 1st, 2nd, 3rd… No simulated learners.
+    /// Real results: everyone in the draw, placed 1st, 2nd, 3rd…
     func results(for tournament: Tournament) -> TournamentResults {
         var accuracy: [(label: String, value: Double)] = []
         for round in tournament.rounds {
@@ -1002,68 +916,13 @@ final class TournamentStore {
     /// Saves one tournament online (admin changes) and the phone copy.
     private func save(_ tournamentID: UUID) {
         saveLocal()
-        // Already refused by the server: keep it on this phone without asking again.
-        guard !localOnlyIDs.contains(tournamentID) else { return }
         guard let db, let tournament = tournament(tournamentID), let json = Self.json(tournament) else { return }
         db.collection("tournaments").document(tournamentID.uuidString)
             .setData(["json": json, "updatedAt": FieldValue.serverTimestamp(),
                       // Read by the rules: from this moment players' phones may move it on.
                       "startsAt": Timestamp(date: tournament.startsAt)]) { [weak self] error in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if Self.isPermissionDenied(error) {
-                        self.keepOnPhone(tournament)
-                    } else {
-                        self.report(error)
-                    }
-                }
+                MainActor.assumeIsolated { self?.report(error) }
             }
-    }
-
-    // MARK: Tournaments kept on this phone
-
-    /// Tournaments the server refused to save (the account isn't an admin on the server,
-    /// e.g. "View as Admin" in Testing mode). They stay on this phone so they can still be
-    /// tried out with simulated players, instead of vanishing on the next sync.
-    @ObservationIgnored private var localOnlyIDs: Set<UUID> = {
-        let saved = UserDefaults.standard.stringArray(forKey: "braintrace.tournaments.localOnly") ?? []
-        return Set(saved.compactMap(UUID.init(uuidString:)))
-    }()
-
-    func isLocalOnly(_ tournament: Tournament) -> Bool { localOnlyIDs.contains(tournament.id) }
-
-    private static let localOnlyNotice = "This account isn't an admin on the server, so new tournaments are saved on this phone only. Other players won't see them until the account is added to \"admins\" in Firebase."
-
-    private func keepOnPhone(_ tournament: Tournament) {
-        localOnlyIDs.insert(tournament.id)
-        UserDefaults.standard.set(localOnlyIDs.map(\.uuidString), forKey: "braintrace.tournaments.localOnly")
-        // The sync may already have dropped it: put the latest copy back.
-        if index(of: tournament.id) == nil { tournaments.append(tournament) }
-        refreshAllCounts()
-        saveLocal()
-        syncError = Self.localOnlyNotice
-    }
-
-    @ObservationIgnored private var retriedLocalOnly = false
-
-    /// Once per launch, offer the phone-only tournaments to the server again: if the account
-    /// has since been added to "admins", they go online; if not, they're simply kept here.
-    private func retryLocalOnlyOnce() {
-        guard !retriedLocalOnly, !localOnlyIDs.isEmpty else { return }
-        retriedLocalOnly = true
-        let ids = localOnlyIDs.filter { index(of: $0) != nil }
-        localOnlyIDs.subtract(ids)
-        UserDefaults.standard.set(localOnlyIDs.map(\.uuidString), forKey: "braintrace.tournaments.localOnly")
-        for id in ids {
-            pendingUpload.insert(id)          // keep it through the next sync while it's on its way up
-            save(id)
-        }
-    }
-
-    private static func isPermissionDenied(_ error: Error?) -> Bool {
-        guard let nsError = error as NSError? else { return false }
-        return nsError.domain == FirestoreErrorDomain
-            && FirestoreErrorCode.Code(rawValue: nsError.code) == .permissionDenied
     }
 
     /// Saves the signed-in player's joins and answers online and the phone copy.
@@ -1108,7 +967,6 @@ final class TournamentStore {
                     (document.data()["json"] as? String).flatMap { Self.decode(Tournament.self, from: $0) }
                 }
                 self.uploadLocalOnce(remote: remote)
-                self.retryLocalOnlyOnce()
                 let before = Dictionary(self.tournaments.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 let joined = self.joinedIDs
                 TournamentNotifier.announceChanges(old: before, new: remote,
@@ -1116,13 +974,11 @@ final class TournamentStore {
                                                    me: self.currentUserID)
                 let remoteIDs = Set(remote.map(\.id))
                 // Keep tournaments created on this phone that are still on their way up.
-                // Also keep the ones the server refused (saved on this phone only).
                 self.tournaments = remote + self.tournaments.filter {
-                    !remoteIDs.contains($0.id) && (self.pendingUpload.contains($0.id) || self.localOnlyIDs.contains($0.id))
+                    !remoteIDs.contains($0.id) && self.pendingUpload.contains($0.id)
                 }
                 self.refreshAllCounts()
-                let hasLocalOnly = self.tournaments.contains { self.localOnlyIDs.contains($0.id) }
-                self.syncError = hasLocalOnly ? Self.localOnlyNotice : nil
+                self.syncError = nil
                 self.saveLocal()
                 self.removeExpired()
                 self.recordMissingSchedules()
@@ -1141,8 +997,6 @@ final class TournamentStore {
 
     /// Takes in every player's joins and answers.
     private func applyPlayers(_ documents: [QueryDocumentSnapshot]) {
-        // Simulated players only exist on this phone: keep them.
-        let simulated = players.filter { Self.isSimulated($0.key) }
         var remote: [String: PlayerEntry] = [:]
         for document in documents {
             if let json = document.data()["json"] as? String,
@@ -1158,7 +1012,6 @@ final class TournamentStore {
         } else {
             players = remote
         }
-        for (id, entry) in simulated { players[id] = entry }
         refreshAllCounts()
         saveLocal()
         recordMissingSchedules()

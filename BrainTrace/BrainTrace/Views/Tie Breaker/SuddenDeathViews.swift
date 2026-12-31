@@ -153,7 +153,8 @@ struct RoundResultView: View {
                 }
                 if let deadline = viewModel.autoContinueDeadline {
                     // Room: both phones move on together.
-                    Text(timerInterval: Date()...deadline, countsDown: true)
+                    // min: the deadline can already be over when you come back to the app.
+                    Text(timerInterval: min(Date(), deadline)...deadline, countsDown: true)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)

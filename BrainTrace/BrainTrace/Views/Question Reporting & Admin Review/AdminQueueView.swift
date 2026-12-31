@@ -16,6 +16,11 @@ struct AdminQueueView: View {
 
     @State private var queue = ReviewQueue()
     @State private var openID: String?
+    /// The card as it was when it was opened, so the screen stays up if another admin closes it.
+    @State private var openedGroup: ReviewGroup?
+
+    private var reports: [ReviewGroup] { queue.groups.filter(\.isReport) }
+    private var quizzes: [ReviewGroup] { queue.groups.filter { !$0.isReport } }
 
     var body: some View {
         ZStack {
@@ -56,12 +61,12 @@ struct AdminQueueView: View {
                     } else if queue.items.isEmpty && queue.errorMessage == nil {
                         emptyCard
                     } else {
-                        section("Reported questions", items: queue.reports)
-                        section("Submitted quizzes", items: queue.quizzes)
+                        section("Reported questions", groups: reports)
+                        section("Submitted quizzes", groups: quizzes)
                     }
 
-                    if let next = queue.items.first {
-                        Button("Review next item") { openID = next.id }
+                    if let next = queue.groups.first {
+                        Button("Review next item") { open(next) }
                             .buttonStyle(BTPrimaryButtonStyle())
                     }
 
@@ -81,15 +86,18 @@ struct AdminQueueView: View {
             }
         }
         .navigationDestination(item: $openID) { id in
-            if let item = queue.item(id) {
-                ReviewDraftView(item: item)
-            } else {
-                Text("This item was already reviewed.")
-                    .foregroundStyle(Color.btMuted)
+            let current = queue.group(id)
+            if let group = current ?? openedGroup {
+                ReviewDraftView(group: group, isOpen: current != nil)
             }
         }
         .onAppear { queue.startListening() }
         .onDisappear { if openID == nil { queue.stopListening() } }
+    }
+
+    private func open(_ group: ReviewGroup) {
+        openedGroup = group
+        openID = group.id
     }
 
     // MARK: Pieces
@@ -100,10 +108,10 @@ struct AdminQueueView: View {
                 .font(.caption).bold()
                 .tracking(1.2)
                 .foregroundStyle(.white.opacity(0.75))
-            Text(queue.items.count == 1 ? "1 item to review" : "\(queue.items.count) items to review")
+            Text(queue.groups.count == 1 ? "1 item to review" : "\(queue.groups.count) items to review")
                 .font(.title2).bold()
                 .foregroundStyle(.white)
-            Text("\(queue.reports.count) reported · \(queue.quizzes.count) quiz\(queue.quizzes.count == 1 ? "" : "zes") · oldest first")
+            Text("\(reports.count) reported question\(reports.count == 1 ? "" : "s") · \(quizzes.count) quiz\(quizzes.count == 1 ? "" : "zes") · oldest first")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.75))
         }
@@ -130,21 +138,22 @@ struct AdminQueueView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, items: [ReviewItem]) -> some View {
-        if !items.isEmpty {
+    private func section(_ title: String, groups: [ReviewGroup]) -> some View {
+        if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(Color.btInk)
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    itemCard(item, number: index + 1)
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    groupCard(group, number: index + 1)
                 }
             }
         }
     }
 
-    private func itemCard(_ item: ReviewItem, number: Int) -> some View {
-        Button { openID = item.id } label: {
+    private func groupCard(_ group: ReviewGroup, number: Int) -> some View {
+        let item = group.lead
+        return Button { open(group) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(String(format: "%02d", number))
@@ -163,12 +172,19 @@ struct AdminQueueView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .foregroundStyle(Color.btInk)
                 }
-                Text(item.kindLabel + " · " + item.metaLine)
+                if group.isReport {
+                    Label(group.reportedByText, systemImage: "flag.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.bpRoseText)
+                }
+                Text((group.isReport ? group.reasonsText : item.kindLabel) + " · " + group.metaLine)
                     .font(.footnote)
                     .foregroundStyle(Color.btMuted)
-                Text("From \(item.submitterName)")
-                    .font(.footnote)
-                    .foregroundStyle(Color.btMuted)
+                if !group.isReport {
+                    Text("From \(item.submitterName)")
+                        .font(.footnote)
+                        .foregroundStyle(Color.btMuted)
+                }
                 Text("Review →")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.btPrimary)

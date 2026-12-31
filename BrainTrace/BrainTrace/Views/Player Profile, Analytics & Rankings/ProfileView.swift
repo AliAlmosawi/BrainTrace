@@ -22,7 +22,7 @@ struct ProfileView: View {
             VStack(spacing: 0) {
             BTPageHeader(title: "Your learning trace") {
                 Button("Settings") { showSettings = true }
-                    .buttonStyle(BTHeaderButtonStyle())
+                    .buttonStyle(BTSmallButtonStyle())
             }
             VStack(alignment: .leading, spacing: 18) {
                 identityCard
