@@ -14,6 +14,7 @@ struct RankingsView: View {
     @State private var friendStore = FriendStore.shared
     @State private var friendHandle = ""
     @State private var friendError: String?
+    @State private var friendMessage: String?
     @State private var isAddingFriend = false
 
     var body: some View {
@@ -32,6 +33,11 @@ struct RankingsView: View {
                 filterChips
                 highlightCard
                 if viewModel.audience == .friends {
+                    ForEach(friendStore.incoming) { request in
+                        FriendRequestRow(name: "\(request.fromHandle) wants to be friends",
+                                         onAccept: { friendStore.accept(request) },
+                                         onDecline: { friendStore.delete(request) })
+                    }
                     addFriendCard
                 }
                 leaderboardList
@@ -69,12 +75,13 @@ struct RankingsView: View {
         .task {
             LeaderboardService.publish()
             LeaderboardFeed.shared.startListening()
+            friendStore.startListening()
         }
     }
 
     // MARK: Pieces
 
-    /// Add a friend by handle, and remove the ones already added.
+    /// Ask a player by handle, see who hasn't answered yet, and remove friends.
     private var addFriendCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Add a friend")
@@ -89,9 +96,12 @@ struct RankingsView: View {
                     .padding(12)
                     .background(Color.btSurface, in: Capsule())
                     .overlay(Capsule().stroke(Color.btHairline, lineWidth: 1))
-                    .onChange(of: friendHandle) { friendError = nil }
+                    .onChange(of: friendHandle) {
+                        friendError = nil
+                        if !friendHandle.isEmpty { friendMessage = nil }
+                    }
                 Button(action: addFriend) {
-                    if isAddingFriend { ProgressView() } else { Text("Add") }
+                    if isAddingFriend { ProgressView() } else { Text("Ask") }
                 }
                 .buttonStyle(BTSmallButtonStyle(kind: .primary))
                 .disabled(friendHandle.trimmingCharacters(in: .whitespaces).isEmpty || isAddingFriend)
@@ -101,11 +111,35 @@ struct RankingsView: View {
                     .font(.caption)
                     .foregroundStyle(Color.btDanger)
             }
+            Text(friendMessage ?? "They get a request and become your friend once they accept.")
+                .font(.caption)
+                .foregroundStyle(friendMessage == nil ? Color.btTextMuted : Color.btPrimary)
+            ForEach(friendStore.sent) { request in
+                HStack {
+                    PlayerProfileButton(uid: request.to, name: request.toHandle) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(request.toHandle)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.btTextDark)
+                            Text("Waiting for them to accept")
+                                .font(.caption)
+                                .foregroundStyle(Color.btTextMuted)
+                        }
+                    }
+                    Spacer()
+                    Button("Cancel") { friendStore.delete(request) }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.btPrimary)
+                        .accessibilityLabel("Cancel request to \(request.toHandle)")
+                }
+            }
             ForEach(friendStore.friends) { friend in
                 HStack {
-                    Text(friend.handle)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.btTextDark)
+                    PlayerProfileButton(uid: friend.id, name: friend.handle) {
+                        Text(friend.handle)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.btTextDark)
+                    }
                     Spacer()
                     Button("Remove") { friendStore.remove(friend) }
                         .font(.caption.weight(.semibold))
@@ -124,8 +158,10 @@ struct RankingsView: View {
         friendError = nil
         Task {
             do {
-                try await friendStore.add(handle: typed)
+                let isFriend = try await friendStore.add(handle: typed)
                 friendHandle = ""
+                friendMessage = isFriend ? "They had already asked you, so you're friends now."
+                    : "Request sent to \(HandleRules.normalized(typed))."
             } catch {
                 friendError = error.localizedDescription
             }
@@ -137,7 +173,8 @@ struct RankingsView: View {
         HStack(spacing: 8) {
             ForEach(RankingAudience.allCases) { audience in
                 Button { viewModel.audience = audience } label: {
-                    Text(audience.rawValue)
+                    Text(audience == .friends && !friendStore.incoming.isEmpty
+                         ? "Friends · \(friendStore.incoming.count) new" : audience.rawValue)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.audience == audience ? Color.btOnPrimary : Color.btPrimary)
                         .padding(.horizontal, 14)
@@ -199,7 +236,9 @@ struct RankingsView: View {
                         .padding(.vertical, 6)
                 }
                 ForEach(entries) { ranked in
-                    LeaderboardRow(ranked: ranked)
+                    PlayerProfileButton(uid: ranked.entry.uid, name: ranked.entry.name) {
+                        LeaderboardRow(ranked: ranked)
+                    }
                     if ranked.id != entries.last?.id { Divider() }
                 }
             }

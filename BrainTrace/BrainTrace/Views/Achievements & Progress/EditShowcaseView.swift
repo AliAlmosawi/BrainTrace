@@ -37,10 +37,14 @@ struct EditShowcaseView: View {
                 }
                 .listRowBackground(Color.btSurface)
 
-                Section("Locked") {
+                Section {
                     ForEach(viewModel.lockedAchievements) { achievement in
                         lockedRow(achievement)
                     }
+                } header: {
+                    Text("Locked")
+                } footer: {
+                    Text("Every tournament also has its own gold, silver and bronze badge for 1st, 2nd and 3rd place.")
                 }
                 .listRowBackground(Color.btSurface)
             }
@@ -57,13 +61,11 @@ struct EditShowcaseView: View {
 
     private func unlockedRow(_ achievement: Achievement) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: achievement.iconName)
-                .foregroundStyle(AchievementTheme.teal)
-                .frame(width: 28)
+            BadgeMedal(badge: achievement, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(achievement.title)
                     .foregroundStyle(.primary)
-                Text(achievement.detail)
+                Text("\(achievement.rarity.title) · \(achievement.detail)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -75,13 +77,11 @@ struct EditShowcaseView: View {
 
     private func lockedRow(_ achievement: Achievement) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: achievement.iconName)
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
+            BadgeMedal(badge: achievement, size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(achievement.title)
                     .foregroundStyle(.secondary)
-                Text(achievement.detail)
+                Text("\(achievement.rarity.title) · \(achievement.detail)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ProgressView(value: achievement.progressFraction)
@@ -90,8 +90,6 @@ struct EditShowcaseView: View {
             Spacer()
             Text(achievement.progressText)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Image(systemName: "lock.fill")
                 .foregroundStyle(.secondary)
         }
     }

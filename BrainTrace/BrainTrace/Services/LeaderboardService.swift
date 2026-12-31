@@ -6,7 +6,10 @@
 //  Each player publishes their own season points to Firestore, so the rankings
 //  show every player on every phone (before, only accounts on the same phone).
 //
-//    leaderboard/{uid} = { name, levelTitle, allTime, monthly: { "2026-12": 340, ... }, updatedAt }
+//    leaderboard/{uid} = { name, levelTitle, allTime, monthly: { "2026-12": 340, ... }, updatedAt,
+//                          profile: { level, streak, lastPlayed, matches, accuracy, avatar, badges } }
+//  (friendAsks and friendDeclined in the same row belong to FriendStore.)
+//  `profile` is what others see on the public profile. Never the email or real name.
 //
 //  Points are worked out the same way as before (PlayerStore.seasonPoints: ranked
 //  matches only, practice never counts). A player can only write their own document.
@@ -25,12 +28,68 @@ struct RemoteStanding: Identifiable {
     let levelTitle: String
     let allTime: Int
     let monthly: [String: Int]
+    /// nil until the player has opened a version that shares it.
+    var profile: PublicProfile? = nil
 
     func points(for period: RankingPeriod) -> Int {
         switch period {
         case .allTime: allTime
         case .thisMonth, .previousMonth:
             period.dateRange.start.map { monthly[LeaderboardService.monthKey($0)] ?? 0 } ?? 0
+        }
+    }
+}
+
+/// The part of a player's progress everyone may see.
+struct PublicProfile {
+    var level: Int
+    var streak: Int
+    var lastPlayed: Date?
+    var matches: Int
+    var accuracy: Int
+    var avatar: AvatarStyle?
+    var badges: [Achievement]
+
+    /// Most badges sent along, rarest first.
+    static let badgeLimit = 40
+
+    /// The saved streak only counts while they played today or yesterday.
+    func currentStreak(now: Date = Date()) -> Int {
+        guard let lastPlayed,
+              let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: now)),
+              lastPlayed >= yesterday else { return 0 }
+        return streak
+    }
+
+    var firestoreData: [String: Any] {
+        var data: [String: Any] = [
+            "level": level, "streak": streak, "matches": matches, "accuracy": accuracy,
+            "badges": badges.prefix(Self.badgeLimit).map { badge in
+                var item: [String: Any] = ["id": badge.id, "title": badge.title, "detail": badge.detail, "icon": badge.iconName]
+                if let place = badge.place { item["place"] = place }
+                return item
+            }
+        ]
+        if let lastPlayed { data["lastPlayed"] = Timestamp(date: lastPlayed) }
+        if let avatar, let text = AvatarCoding.encode(avatar) { data["avatar"] = text }
+        return data
+    }
+}
+
+extension PublicProfile {
+    init?(data: [String: Any]?) {
+        guard let data else { return nil }
+        level = data["level"] as? Int ?? 1
+        streak = data["streak"] as? Int ?? 0
+        lastPlayed = (data["lastPlayed"] as? Timestamp)?.dateValue()
+        matches = data["matches"] as? Int ?? 0
+        accuracy = data["accuracy"] as? Int ?? 0
+        avatar = (data["avatar"] as? String).flatMap { AvatarCoding.decode($0) }
+        badges = (data["badges"] as? [[String: Any]] ?? []).compactMap { item in
+            guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
+            return Achievement(id: id, title: title, detail: item["detail"] as? String ?? "",
+                               iconName: item["icon"] as? String ?? "rosette", target: 1, progress: 1,
+                               place: item["place"] as? Int)
         }
     }
 }
@@ -66,13 +125,33 @@ enum LeaderboardService {
         for record in player.matches where record.isRanked {
             monthly[monthKey(record.date), default: 0] += ProgressCalculator.experience(for: record)
         }
-        collection.document(uid).setData([
+        let row: [String: Any] = [
             "name": player.handle.isEmpty ? player.displayName : player.handle,
             "levelTitle": player.levelTitle,
             "allTime": player.seasonPoints(from: nil),
             "monthly": monthly,
+            "profile": publicProfile(of: player).firestoreData,
             "updatedAt": FieldValue.serverTimestamp()
-        ])
+        ]
+        // Only these fields, so the friend requests in the same row stay.
+        collection.document(uid).setData(row, mergeFields: Array(row.keys))
+    }
+
+    static func publicProfile(of player: PlayerStore) -> PublicProfile {
+        PublicProfile(level: player.level, streak: player.streak, lastPlayed: player.matches.map(\.date).max(),
+                      matches: player.matches.count, accuracy: player.accuracyPercent,
+                      avatar: player.settings.avatar, badges: player.badgesByRarity)
+    }
+
+    @MainActor private static var waiting: Task<Void, Never>?
+
+    /// After a new handle or avatar: waits a moment, so typing doesn't send every letter.
+    static func publishSoon() {
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { publish() }
+        }
     }
 }
 
@@ -106,7 +185,8 @@ final class LeaderboardFeed {
                                               name: data["name"] as? String ?? "Player",
                                               levelTitle: data["levelTitle"] as? String ?? "",
                                               allTime: data["allTime"] as? Int ?? 0,
-                                              monthly: data["monthly"] as? [String: Int] ?? [:])
+                                              monthly: data["monthly"] as? [String: Int] ?? [:],
+                                              profile: PublicProfile(data: data["profile"] as? [String: Any]))
                     }
                 }
             }

@@ -42,6 +42,23 @@ struct TraceEntry: Identifiable {
     let masteryBefore: Int
     let masteryAfter: Int
     let masteryChange: Int
+    /// Set when this line is a badge that was unlocked, not a match.
+    var badgeIcon: String? = nil
+    var isBadge: Bool { badgeIcon != nil }
+}
+
+/// The moment a badge was earned: the match that unlocked it, and when.
+struct BadgeUnlock {
+    let achievement: Achievement
+    let date: Date
+    let recordID: UUID
+
+    /// The same every time it's worked out, and different from the match's own id.
+    var traceID: UUID {
+        var bytes = withUnsafeBytes(of: recordID.uuid) { Array($0) }
+        for (i, byte) in achievement.id.utf8.enumerated() { bytes[i % 16] = bytes[i % 16] &* 31 &+ byte }
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
 }
 
 enum ProgressCalculator {
@@ -196,8 +213,9 @@ enum ProgressCalculator {
     // MARK: - Recent trace
 
     /// Newest matches in the period, each with the subject mastery it led to
-    /// and how much that match changed it.
-    static func trace(allRecords: [MatchRecord], since start: Date?, limit: Int = 5) -> [TraceEntry] {
+    /// and how much that match changed it. `includeBadges` also lists the badges unlocked.
+    static func trace(allRecords: [MatchRecord], since start: Date?, limit: Int = 5,
+                      includeBadges: Bool = false) -> [TraceEntry] {
         // Walk through history oldest → newest, keeping each subject's records so far.
         var historySoFar: [QuizSubject: [MatchRecord]] = [:]
         var entries: [TraceEntry] = []
@@ -226,7 +244,39 @@ enum ProgressCalculator {
                 masteryChange: change
             ))
         }
-        return Array(entries.reversed().prefix(limit))
+        guard includeBadges else { return Array(entries.reversed().prefix(limit)) }
+
+        let subjects = Dictionary(allRecords.map { ($0.id, $0.subject) }, uniquingKeysWith: { first, _ in first })
+        let badges = badgeUnlocks(in: allRecords)
+            .filter { unlock in start.map { unlock.date >= $0 } ?? true }
+            .map { unlock in
+                TraceEntry(id: unlock.traceID, date: unlock.date,
+                           subject: subjects[unlock.recordID] ?? .logic,
+                           title: "\(dayLabel(for: unlock.date)) · \(unlock.achievement.title)",
+                           detail: "\(unlock.achievement.detail) · Badge unlocked",
+                           masteryBefore: 0, masteryAfter: 0, masteryChange: 0,
+                           badgeIcon: unlock.achievement.iconName)
+            }
+        // Newest first. Badges come first in the list, so at the same date they stay above the match.
+        let newestFirst = (badges + entries.reversed()).enumerated()
+            .sorted { $0.element.date != $1.element.date ? $0.element.date > $1.element.date : $0.offset < $1.offset }
+            .map(\.element)
+        return Array(newestFirst.prefix(limit))
+    }
+
+    /// Replays the history from the first match to the last, and notes when each badge was first unlocked.
+    static func badgeUnlocks(in records: [MatchRecord]) -> [BadgeUnlock] {
+        var soFar: [MatchRecord] = []
+        var unlocked = Set<String>()
+        var unlocks: [BadgeUnlock] = []
+        for record in records.sorted(by: { $0.date < $1.date }) {
+            soFar.append(record)
+            for achievement in achievements(from: soFar)
+            where achievement.isUnlocked && unlocked.insert(achievement.id).inserted {
+                unlocks.append(BadgeUnlock(achievement: achievement, date: record.date, recordID: record.id))
+            }
+        }
+        return unlocks
     }
 
     static func dayLabel(for date: Date) -> String {
@@ -249,7 +299,13 @@ enum ProgressCalculator {
         let tournamentMatches = records.filter { $0.mode == .tournament }.count
         let tieBreakerWins = records.filter { $0.tieBreakerWon == true }.count
 
-        return [
+        // One badge for every tournament finished in the top 3, newest first ("Others" topics too).
+        let cups = allRecords.sorted { $0.date > $1.date }.compactMap { record -> Achievement? in
+            guard record.mode == .tournament, let place = record.tournamentPlace, (1...3).contains(place) else { return nil }
+            return .tournament(id: record.id.uuidString, place: place, name: record.tournamentTitle ?? "a tournament")
+        }
+
+        return cups + [
             Achievement(id: "logic-vanguard", title: "Logic Vanguard",
                         detail: "Get 70% right in 5 Hard or Expert Logic matches", iconName: "brain.head.profile",
                         target: 5, progress: logicHighTier),

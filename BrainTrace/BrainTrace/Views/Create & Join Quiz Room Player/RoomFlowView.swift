@@ -440,7 +440,7 @@ private struct RoomLobbyView: View {
                         BTSectionTitle(text: "PLAYERS · \(room.players.count) OF \(room.capacity)")
                         BTRowGroup {
                             ForEach(room.players) { player in
-                                playerRow(player)
+                                PlayerProfileButton(uid: player.id, name: player.name) { playerRow(player) }
                                 Divider()
                             }
                             ForEach(0..<openSeats, id: \.self) { _ in
@@ -932,6 +932,7 @@ private struct RoomResultsView: View {
                         BTSectionTitle(text: "ROOM LEADERBOARD")
                         BTRowGroup {
                             ForEach(standings) { standing in
+                                PlayerProfileButton(uid: standing.id, name: standing.player.name) {
                                 HStack(spacing: 12) {
                                     Text("\(standing.rank)")
                                         .font(.footnote.weight(.semibold))
@@ -953,6 +954,7 @@ private struct RoomResultsView: View {
                                         .foregroundStyle(Color.btInk)
                                 }
                                 .accessibilityElement(children: .combine)
+                                }
                             }
                         }
                         Text(tieWinner == nil ? "Equal points share a place."

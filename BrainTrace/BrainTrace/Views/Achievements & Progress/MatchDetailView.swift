@@ -90,7 +90,9 @@ struct MatchDetailView: View {
                 }
                 .background(AchievementTheme.card, in: RoundedRectangle(cornerRadius: 20))
 
-                Text(record.unranked == true
+                Text(record.unranked == true && record.mode == .tournament
+                     ? "This tournament counts towards your streak and its badge, but not towards XP or mastery."
+                     : record.unranked == true
                      ? "Player-made quizzes only count towards your streak, because the author knows the answers."
                      : "Mastery combines difficulty-weighted accuracy (70%) with consistency (30%). It builds up over your first matches, and harder questions take it further.")
                     .font(.caption)

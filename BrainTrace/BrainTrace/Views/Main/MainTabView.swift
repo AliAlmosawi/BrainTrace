@@ -71,6 +71,7 @@ private struct PlayerTabView: View {
             Tab("Profile", systemImage: "person.crop.circle", value: AppTab.profile) {
                 NavigationStack { ProfileView() }
             }
+            .badge(FriendStore.shared.incoming.count)      // friend requests waiting (Feature 11)
         }
         .tint(Color.btPrimary)
         // Badges earned while no match screen is open, e.g. when a tournament ends (Feature 10).

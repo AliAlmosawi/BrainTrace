@@ -99,7 +99,8 @@ final class AchievementsViewModel: ObservableObject {
 
     var recentTrace: [TraceEntry] {
         ProgressCalculator.trace(allRecords: records,
-                                 since: selectedPeriod.startDate(from: Date()))
+                                 since: selectedPeriod.startDate(from: Date()),
+                                 includeBadges: true)
     }
 
     /// e.g. "Logic +12 this month"

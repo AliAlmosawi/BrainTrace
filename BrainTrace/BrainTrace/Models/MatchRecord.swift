@@ -37,7 +37,7 @@ struct MatchRecord: Identifiable, Codable, Hashable {
     let difficultyLevel: Int
     let questionsCorrect: Int
     let questionsTotal: Int
-    let won: Bool
+    var won: Bool
     /// nil = the match did not go to a tie-breaker (#9).
     /// true / false = it did, and the player won / lost it.
     var tieBreakerWon: Bool? = nil
@@ -52,6 +52,10 @@ struct MatchRecord: Identifiable, Codable, Hashable {
     /// The typed topic of an "Others" quiz, e.g. "Football" (`subject` is then just a stand-in).
     /// Those are always unranked, so they never count towards a subject's mastery.
     var customSubject: String? = nil
+
+    /// Tournaments: 1, 2 or 3 once the final has been played, and the tournament's name. Gives a badge.
+    var tournamentPlace: Int? = nil
+    var tournamentTitle: String? = nil
 
     var subjectName: String { customSubject ?? subject.rawValue }
 

@@ -49,7 +49,10 @@ final class PlayerStore {
     var settings = PlayerSettings() {
         didSet {
             guard settings != oldValue else { return }
-            if !isLoading { settingsSavedAt = Date() }   // newest edit wins when phones merge
+            if !isLoading {
+                settingsSavedAt = Date()     // newest edit wins when phones merge
+                LeaderboardService.publishSoon()    // others see the new handle and avatar
+            }
             save()
         }
     }
@@ -172,17 +175,18 @@ final class PlayerStore {
     /// Feature 4: once a tournament has ended, marks it as won if you finished first.
     /// The match was saved with `won: false` when you finished, because the winner
     /// is only known once everyone has played. Uses the tournament's id as the match id.
-    func settleTournament(id: UUID, won: Bool, shared: Bool) {
-        guard won, let index = matches.firstIndex(where: { $0.id == id && $0.mode == .tournament }),
-              !matches[index].won else { return }
-        let old = matches[index]
+    /// `place` (1, 2 or 3) gives the tournament's badge.
+    func settleTournament(id: UUID, won: Bool, place: Int?, title: String) {
+        guard let index = matches.firstIndex(where: { $0.id == id && $0.mode == .tournament }) else { return }
+        var match = matches[index]
+        if won { match.won = true }
+        if let place {
+            match.tournamentPlace = place
+            match.tournamentTitle = title
+        }
+        guard match != matches[index] else { return }
         let unlockedBefore = Set(unlockedAchievements.map(\.id))
-        matches[index] = MatchRecord(id: old.id, date: old.date, subject: old.subject, mode: old.mode,
-                                     difficultyLevel: old.difficultyLevel,
-                                     questionsCorrect: old.questionsCorrect,
-                                     questionsTotal: old.questionsTotal,
-                                     won: true, tieBreakerWon: old.tieBreakerWon,
-                                     sharedFirst: shared ? true : nil)
+        matches[index] = match
         save()
         LeaderboardService.publish(self)
         newBadges += unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
@@ -247,6 +251,12 @@ final class PlayerStore {
     }
     var achievements: [Achievement] { ProgressCalculator.achievements(from: matches) }
     var unlockedAchievements: [Achievement] { achievements.filter(\.isUnlocked) }
+    /// Rarest first (tournament badges stay newest first).
+    var badgesByRarity: [Achievement] {
+        unlockedAchievements.enumerated()
+            .sorted { $0.element.rarity != $1.element.rarity ? $0.element.rarity > $1.element.rarity : $0.offset < $1.offset }
+            .map(\.element)
+    }
 
     /// Season points: XP from ranked matches only (practice and players' own quizzes are unranked).
     func seasonPoints(from start: Date?, to end: Date? = nil) -> Int {

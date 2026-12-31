@@ -7,7 +7,8 @@
 //  The admin reads a reported question or a submitted quiz, then approves or rejects it.
 //  Only reported questions can be edited here (to fix them). A player's quiz stays their
 //  own words: the admin approves or rejects each question, and a rejected one goes back
-//  with a reason and a comment.
+//  with a reason and a comment. The AI fills in those decisions first (QuizPreCheck);
+//  the admin checks them, changes what they like, and decides.
 //
 
 import SwiftUI
@@ -40,16 +41,27 @@ struct ReviewDraftView: View {
     }
     private static let decisionID = "decision"
 
+    /// Quizzes: the AI's first look.
+    private enum PreCheck { case notStarted, running, done, failed }
+    @State private var preCheck: PreCheck = .notStarted
+    /// What the AI suggested, to show which decisions are still its own.
+    @State private var suggested: [UUID: QuestionVerdict] = [:]
+
     private let letters = ["A", "B", "C", "D", "E", "F"]
 
     /// `verdicts` is only for previews.
-    init(group: ReviewGroup, isOpen: Bool = true, verdicts: [QuestionVerdict] = []) {
+    init(group: ReviewGroup, isOpen: Bool = true, verdicts: [QuestionVerdict] = [], fromAI: Bool = false) {
         self.group = group
         self.isOpen = isOpen
         let questions = group.lead.questions
         _questions = State(initialValue: questions)
         _original = State(initialValue: questions)
-        _verdicts = State(initialValue: Dictionary(zip(questions.map(\.id), verdicts), uniquingKeysWith: { first, _ in first }))
+        let decided = Dictionary(zip(questions.map(\.id), verdicts), uniquingKeysWith: { first, _ in first })
+        _verdicts = State(initialValue: decided)
+        if fromAI {
+            _suggested = State(initialValue: decided)
+            _preCheck = State(initialValue: .done)
+        }
     }
 
     private var item: ReviewItem { group.lead }
@@ -79,6 +91,8 @@ struct ReviewDraftView: View {
 
                     if isReport { reportCard }
 
+                    if !isReport, !handledByOther { preCheckCard }
+
                     ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
                         questionCard(question, number: index + 1)
                             .id(question.id)
@@ -98,6 +112,7 @@ struct ReviewDraftView: View {
             }
             }
         }
+        .task { await runPreCheck() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -278,12 +293,81 @@ struct ReviewDraftView: View {
         }
     }
 
+    // MARK: Quiz: the AI's first look
+
+    private func runPreCheck() async {
+        guard !isReport, isOpen, preCheck == .notStarted else { return }
+        preCheck = .running
+        let result = await QuizPreCheck.check(questions, subject: item.subject)
+        guard !Task.isCancelled else { preCheck = .notStarted; return }
+        guard let result else { preCheck = .failed; return }
+        withAnimation(.snappy) {
+            // Never over a decision the admin made while it was checking.
+            for (id, verdict) in result.verdicts where verdicts[id] == nil {
+                verdicts[id] = verdict
+                suggested[id] = verdict
+            }
+            preCheck = .done
+        }
+    }
+
+    /// "Question 3" / "Questions 3 and 5" / nil
+    private func numbers(where matches: (ReviewQuestion) -> Bool) -> String? {
+        let found = questions.enumerated().filter { matches($0.element) }.map { "\($0.offset + 1)" }
+        guard !found.isEmpty else { return nil }
+        return (found.count == 1 ? "Question " : "Questions ") + ListFormatter.localizedString(byJoining: found)
+    }
+
+    @ViewBuilder
+    private var preCheckCard: some View {
+        switch preCheck {
+        case .notStarted: EmptyView()
+        case .running:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("The AI is checking the questions…").font(.subheadline)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Color.btInk)
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.btCardTint))
+        case .done, .failed:
+            let rejected = numbers { suggested[$0.id]?.isApproved == false }
+            let unsure = numbers { suggested[$0.id] == nil && verdicts[$0.id] == nil }
+            VStack(alignment: .leading, spacing: 6) {
+                Label(preCheck == .failed ? "The AI couldn't check this quiz"
+                      : rejected == nil && unsure == nil ? "The AI found no problems" : "The AI found something to look at",
+                      systemImage: preCheck == .failed ? "wifi.exclamationmark" : "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btPrimary)
+                if preCheck == .failed {
+                    Text("Approve or reject each question yourself.")
+                } else {
+                    if let rejected { Text("Suggests rejecting: \(rejected)") }
+                    if let unsure { Text("Not sure, please decide: \(unsure)") }
+                    Text("These are only suggestions and it can be wrong. Change any of them, then decide at the bottom.")
+                        .foregroundStyle(Color.btMuted)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(Color.btInk)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.btCardTint))
+        }
+    }
+
     // MARK: Quiz: approve or reject each question
 
     /// Approve / Reject under a question. Rejecting opens the reason and comment.
     @ViewBuilder
     private func verdictControls(_ question: ReviewQuestion, number: Int) -> some View {
         let verdict = verdicts[question.id]
+        if let verdict, suggested[question.id] == verdict {
+            Label("Suggested by the AI", systemImage: "sparkles")
+                .font(.caption)
+                .foregroundStyle(Color.btMuted)
+        }
         HStack(spacing: 10) {
             verdictButton("Approve", icon: "checkmark", color: .btPrimary, isOn: verdict?.isApproved == true,
                           label: "Approve question \(number)") {
@@ -519,6 +603,19 @@ private func previewGroup() -> ReviewGroup {
         ReviewDraftView(group: ReviewGroup(quiz),
                         verdicts: [QuestionVerdict(isApproved: false, reason: .wrongAnswer, comment: "It's Mercury, not Venus."),
                                    QuestionVerdict(isApproved: true)])
+    }
+}
+
+#Preview("Checked by the AI") {
+    let question = previewGroup().lead.questions[0].firestoreData
+    let quiz = ReviewItem(id: "quiz", data: ["kind": "quiz", "status": "open", "title": "Space basics", "subject": "Science",
+                                             "level": 2, "source": "Quiz Creator", "questions": [question, question],
+                                             "submittedBy": "maya", "submitterName": "Maya"])!
+    NavigationStack {
+        ReviewDraftView(group: ReviewGroup(quiz),
+                        verdicts: [QuestionVerdict(isApproved: false, reason: .wrongAnswer,
+                                                   comment: "Please check which answer is right, and that only one is."),
+                                   QuestionVerdict(isApproved: true)], fromAI: true)
     }
 }
 

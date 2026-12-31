@@ -435,6 +435,24 @@ final class TieBreakerViewModel: ObservableObject {
         room?.onSaved(tieBreakerWon.map { $0 ? .player : .opponent })
     }
 
+    /// How this match earned the badge, shown on the badge sheet.
+    func evidence(for badge: Achievement) -> String {
+        if badge.id == "clutch-finisher", let outcome {
+            // No round was finished, e.g. the opponent left straight away.
+            guard !rounds.isEmpty else { return "Won the tie-breaker against \(match.opponentName). Earned today." }
+            return "Won the tie-breaker against \(match.opponentName) in round \(rounds.count). \(outcome.decidedBy) Earned today."
+        }
+        if badge.id == "history-buff" {
+            // The target is a score, not a number of matches: "Reached 60 mastery in History with this match."
+            let what = badge.detail.replacingOccurrences(of: "Reach \(badge.target) ", with: "")
+            return "Reached \(badge.target) \(what) with this match. Earned today."
+        }
+        if badge.target > 1 {
+            return "\(badge.target - 1) earlier toward \(badge.detail.lowercased()), plus this match. Earned today."
+        }
+        return "\(badge.detail): reached with this match. Earned today."
+    }
+
     func addToShowcase(_ achievement: Achievement) {
         showcaseMessage = ShowcaseStorage.pin(achievement.id)
             ? "Added to your badge showcase."

@@ -62,9 +62,9 @@ struct TieBreakerView: View {
             }
         }
         // Leaving mid tie-breaker needs confirmation (rubric: leaving a match asked for none).
-        .alert("Leave the tie-breaker?", isPresented: $isConfirmingExit) {   // centred (dialogs were anchored at the top)
-            Button("Leave and lose the bonus", role: .destructive) { viewModel.forfeit() }
-            Button("Keep playing", role: .cancel) { }
+        .alert("Are you sure you want to quit?", isPresented: $isConfirmingExit) {   // centred (dialogs were anchored at the top)
+            Button("Cancel", role: .cancel) { }
+            Button("Quit", role: .destructive) { viewModel.forfeit() }
         } message: {
             Text("Leaving now counts as a loss, and \(viewModel.match.opponentName) takes first place.")
         }
@@ -271,11 +271,8 @@ struct BadgeUnlockedSheet: View {
             VStack(spacing: 16) {
                 ForEach(viewModel.newlyUnlocked) { badge in
                     VStack(spacing: 10) {
-                        Image(systemName: badge.iconName)
-                            .font(.largeTitle)
-                            .foregroundStyle(AchievementTheme.teal)
-                            .frame(width: 80, height: 80)
-                            .background(AchievementTheme.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+                        BadgeReveal(badge: badge)
+                        RarityPill(badge: badge)
                         Text("NEW BADGE UNLOCKED")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AchievementTheme.accent)
@@ -283,6 +280,11 @@ struct BadgeUnlockedSheet: View {
                             .font(.title2.weight(.bold))
                         Text(badge.detail)
                             .font(.subheadline.weight(.medium))
+                        Text("Evidence: \(viewModel.evidence(for: badge))")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(AchievementTheme.teal.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                         tbPrimaryButton("Add to badge showcase") { viewModel.addToShowcase(badge) }
                     }
                 }

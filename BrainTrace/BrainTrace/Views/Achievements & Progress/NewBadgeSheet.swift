@@ -60,7 +60,7 @@ private struct NewBadgeAnnouncer: ViewModifier {
             }
             .sheet(item: $announcement) { announcement in
                 NewBadgeSheet(badges: announcement.badges)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
     }
@@ -78,12 +78,8 @@ struct NewBadgeSheet: View {
             VStack(spacing: 16) {
                 ForEach(badges) { badge in
                     VStack(spacing: 10) {
-                        Image(systemName: badge.iconName)
-                            .font(.largeTitle)
-                            .foregroundStyle(AchievementTheme.teal)
-                            .frame(width: 80, height: 80)
-                            .background(AchievementTheme.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
-                            .accessibilityHidden(true)
+                        BadgeReveal(badge: badge)
+                        RarityPill(badge: badge)
                         Text("NEW BADGE UNLOCKED")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AchievementTheme.accent)
@@ -121,8 +117,6 @@ struct NewBadgeSheet: View {
     }
 }
 
-#Preview {
-    NewBadgeSheet(badges: [Achievement(id: "sample", title: "Sharp Thinker",
-                                       detail: "Get 70% right in 5 Hard or Expert Logic matches",
-                                       iconName: "brain.head.profile", target: 5, progress: 5)])
-}
+#Preview("Champion") { NewBadgeSheet(badges: [Achievement.samples[0]]) }
+#Preview("Epic") { NewBadgeSheet(badges: [Achievement.samples[4]]) }
+#Preview("Common") { NewBadgeSheet(badges: [Achievement.samples[6]]) }

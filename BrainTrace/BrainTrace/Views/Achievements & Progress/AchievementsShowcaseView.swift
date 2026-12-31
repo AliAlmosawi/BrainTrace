@@ -178,11 +178,7 @@ struct ShowcaseBadgeRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: achievement.iconName)
-                .font(.title3)
-                .foregroundStyle(AchievementTheme.teal)
-                .frame(width: 40, height: 40)
-                .background(AchievementTheme.teal.opacity(0.12), in: Circle())
+            BadgeMedal(badge: achievement, size: 56)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(achievement.title)

@@ -210,15 +210,16 @@ enum TournamentHistory {
     /// Once your run is over (knocked out, or the tournament finished), the tournament goes
     /// into your match history once, so it counts towards level, streak, mastery and badges.
     static func recordIfFinished(_ tournament: Tournament, store: TournamentStore, player: PlayerStore) {
-        // "Others" topics aren't one of the four mastery subjects, so they'd be
-        // wrongly counted as Logic; leave them out of match history.
-        guard !tournament.isCustomSubject, !tournament.isCancelled else { return }
+        guard !tournament.isCancelled else { return }
         switch store.status(in: tournament) {
         case .eliminated, .finished: break
         default: return
         }
-        guard let you = store.standings(for: tournament).first(where: \.isYou), you.answered > 0 else { return }
+        guard let you = store.standings(for: tournament).first(where: \.isYou) else { return }
         let won = tournament.championID != nil && tournament.championID == store.currentUserID
+        // You can win without answering, when your opponents lost connection.
+        guard you.answered > 0 || won else { return }
+        let place = medalPlace(of: you, in: tournament)
         // The day you played, not the day this was saved, so streaks stay right.
         let playedAt = tournament.rounds.last { $0.playerIDs.contains(you.playerID) }?.closesAt ?? Date()
 
@@ -228,7 +229,7 @@ enum TournamentHistory {
             .map(\.questionIDs.count).reduce(0, +)
 
         if player.matches.contains(where: { $0.id == tournament.id }) {
-            player.settleTournament(id: tournament.id, won: won, shared: false)
+            player.settleTournament(id: tournament.id, won: won, place: place, title: tournament.title)
             return
         }
         player.record(MatchRecord(id: tournament.id,
@@ -238,6 +239,22 @@ enum TournamentHistory {
                                   difficultyLevel: tournament.difficultyLevel,
                                   questionsCorrect: you.correct,
                                   questionsTotal: max(you.answered, given),
-                                  won: won))
+                                  won: won,
+                                  // "Others" topics aren't one of the four subjects, so they only
+                                  // count towards the streak and the tournament's badge.
+                                  unranked: tournament.isCustomSubject || you.answered == 0 ? true : nil,
+                                  customSubject: tournament.isCustomSubject ? tournament.subject : nil,
+                                  tournamentPlace: place,
+                                  tournamentTitle: place == nil ? nil : tournament.title))
+    }
+
+    /// 1, 2 or 3 once the final has been played, otherwise nil. When exactly two players share
+    /// "3rd–4th" (both semi-final losers), both get 3rd place.
+    static func medalPlace(of you: Standing, in tournament: Tournament) -> Int? {
+        guard tournament.championID != nil else { return nil }
+        if you.rank == 1 { return 1 }
+        guard you.answered > 0 else { return nil }
+        if you.rank <= 3 { return you.rank }
+        return you.placeText == "3rd–4th" ? 3 : nil
     }
 }

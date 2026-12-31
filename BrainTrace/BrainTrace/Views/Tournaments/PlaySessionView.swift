@@ -874,6 +874,7 @@ struct StandingsList: View {
                 .btFont(size: 16, weight: .medium)
                 .foregroundColor(.btInk)
             ForEach(standings) { standing in
+                PlayerProfileButton(uid: standing.playerID, name: standing.name) {
                 HStack(spacing: 12) {
                     Text(standing.placeText)
                         .btFont(size: 12, weight: .semibold)
@@ -894,6 +895,7 @@ struct StandingsList: View {
                     resultIcon(standing)
                 }
                 .accessibilityElement(children: .combine)
+                }
             }
         }
         .btCard()

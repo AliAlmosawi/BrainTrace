@@ -28,7 +28,7 @@ struct TermsView: View {
         ("What we save",
          "We save your email, name, handle, avatar, interests, match results, badges, friends, quizzes and reports with Google Firebase, so your progress follows your account. Your password is handled by Firebase and our team can't see it."),
         ("What others see",
-         "Other players can see your name, handle, avatar and points in rooms, tournaments and rankings. They can't see your email. If you don't choose a handle, one is made from the first part of your email address."),
+         "Other players can see your name, handle, avatar and points in rooms, tournaments and rankings. Your public profile also shows your level, streak, number of matches, accuracy and badges. They can't see your email. If you don't choose a handle, one is made from the first part of your email address."),
         ("Changes",
          "Brain Trace is a student project, so features can change, stop working or be removed. We may also update these terms.")
     ]

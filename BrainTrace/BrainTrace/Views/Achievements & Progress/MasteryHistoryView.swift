@@ -78,7 +78,8 @@ struct MasteryHistoryView: View {
     }
 
     private var traceSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let trace = viewModel.recentTrace      // worked out once, not for every row
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Your recent trace")
                     .font(.title3.weight(.semibold))
@@ -91,23 +92,27 @@ struct MasteryHistoryView: View {
             }
 
             VStack(spacing: 0) {
-                if viewModel.recentTrace.isEmpty {
+                if trace.isEmpty {
                     Text("No matches in this period yet.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                 }
-                ForEach(viewModel.recentTrace) { entry in
-                    NavigationLink {
-                        if let record = viewModel.record(for: entry) {
-                            MatchDetailView(record: record, entry: entry)
+                ForEach(trace) { entry in
+                    if entry.isBadge {
+                        TraceRow(entry: entry)      // a badge has no match details to open
+                    } else {
+                        NavigationLink {
+                            if let record = viewModel.record(for: entry) {
+                                MatchDetailView(record: record, entry: entry)
+                            }
+                        } label: {
+                            TraceRow(entry: entry)
                         }
-                    } label: {
-                        TraceRow(entry: entry)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    if entry.id != viewModel.recentTrace.last?.id {
+                    if entry.id != trace.last?.id {
                         Divider().padding(.leading, 56)
                     }
                 }
@@ -117,11 +122,12 @@ struct MasteryHistoryView: View {
     }
 }
 
-/// One match in the recent trace list.
+/// One match, or a badge that was unlocked, in the recent trace list.
 struct TraceRow: View {
     let entry: TraceEntry
 
     private var iconName: String {
+        if let badgeIcon = entry.badgeIcon { return badgeIcon }
         if entry.masteryChange > 0 { return "arrow.up.right" }
         if entry.masteryChange < 0 { return "arrow.down.right" }
         return "minus"
@@ -143,10 +149,12 @@ struct TraceRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 8)
+            if !entry.isBadge {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+            }
         }
         .padding(14)
         .contentShape(Rectangle())

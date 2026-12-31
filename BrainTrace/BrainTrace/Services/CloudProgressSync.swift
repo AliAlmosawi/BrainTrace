@@ -71,6 +71,7 @@ struct CloudProgress: Codable, Equatable {
     private static func settled(_ a: MatchRecord, _ b: MatchRecord) -> MatchRecord {
         if a == b { return a }
         if a.won != b.won { return a.won ? a : b }
+        if (a.tournamentPlace == nil) != (b.tournamentPlace == nil) { return a.tournamentPlace != nil ? a : b }
         if (a.sharedFirst == true) != (b.sharedFirst == true) { return a.sharedFirst == true ? a : b }
         return fingerprint(a) >= fingerprint(b) ? a : b
     }

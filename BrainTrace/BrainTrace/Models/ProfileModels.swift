@@ -93,12 +93,6 @@ struct SubjectMastery: Identifiable {
     let value: Double // 0...100
 }
 
-struct ProfileBadge: Identifiable {
-    var id: String { name }
-    let name: String
-    let icon: String // SF Symbol
-}
-
 struct ActivityItem: Identifiable {
     let id: String
     let icon: String

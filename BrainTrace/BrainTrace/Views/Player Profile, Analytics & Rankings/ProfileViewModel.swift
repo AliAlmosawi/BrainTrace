@@ -41,9 +41,7 @@ final class ProfileViewModel {
     var hasPlayed: Bool { !player.matches.isEmpty }
 
     /// Badges the player has really unlocked (Mujtaba's achievement rules).
-    var badges: [ProfileBadge] {
-        player.unlockedAchievements.map { ProfileBadge(name: $0.title, icon: $0.iconName) }
-    }
+    var badges: [Achievement] { player.badgesByRarity }
 
     /// The player's latest matches, newest first.
     var activity: [ActivityItem] {
@@ -173,6 +171,8 @@ final class ProfileViewModel {
     }
 
     var rankingsLinkDetail: String {
+        let waiting = FriendStore.shared.incoming.count
+        if waiting > 0 { return "\(waiting.counted("friend request")) waiting for you" }
         let points = player.seasonPoints(from: RankingPeriod.thisMonth.dateRange.start)
         return points == 0 ? "No season points yet" : "\(points.formatted()) season points this month"
     }
@@ -184,7 +184,7 @@ final class ProfileViewModel {
             ? "Ranked matches and tournaments earn season points. Practice and own quizzes are unranked. Equal points share the same place."
               + (LeaderboardFeed.shared.isLive ? " Shows every Brain Trace player."
                                                : " Offline: showing accounts that have played on this device.")
-            : "You and the friends you added. Their points come from the online rankings. Equal points share the same place."
+            : "You and your friends. Their points come from the online rankings. Equal points share the same place."
     }
 
     /// "December season · Ends in 12 days"

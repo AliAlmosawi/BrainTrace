@@ -36,21 +36,26 @@ struct StatBlock: View {
 }
 
 struct BadgeTile: View {
-    let badge: ProfileBadge
+    let badge: Achievement
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: badge.icon)
-                .font(.title3)
-                .foregroundStyle(Color.btPrimary)
-            Text(badge.name)
-                .font(.caption2.weight(.semibold))
-                .multilineTextAlignment(.center)
+            BadgeMedal(badge: badge, size: 64)
+            Text(badge.title)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.btTextDark)
+            // Several tournaments can give the same title, so say which one.
+            Text(badge.place == nil ? badge.rarity.title : badge.detail)
+                .font(.caption2)
+                .foregroundStyle(Color.btTextMuted)
         }
-        .frame(maxWidth: .infinity, minHeight: 80)
-        .background(Color.btMint, in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+        .padding(8)
+        .frame(maxWidth: .infinity, minHeight: 140, alignment: .top)
+        .background(Color.btSurface, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(badge.title), \(badge.rarity.title) badge. \(badge.detail)")
     }
 }
 
@@ -64,7 +69,7 @@ struct LeaderboardRow: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.btTextMuted)
                 .frame(width: 20)
-            Text(String(ranked.entry.name.prefix(2)).uppercased())
+            Text(String(ranked.entry.name.drop { $0 == "@" }.prefix(2)).uppercased())
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.btPrimary)
                 .frame(width: 34, height: 34)
