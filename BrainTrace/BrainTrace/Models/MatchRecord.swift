@@ -49,6 +49,12 @@ struct MatchRecord: Identifiable, Codable, Hashable {
     /// so like practice it gives no season points and no win.
     var unranked: Bool? = nil
 
+    /// The typed topic of an "Others" quiz, e.g. "Football" (`subject` is then just a stand-in).
+    /// Those are always unranked, so they never count towards a subject's mastery.
+    var customSubject: String? = nil
+
+    var subjectName: String { customSubject ?? subject.rawValue }
+
     /// Counts for season points and the rankings.
     var isRanked: Bool { mode != .botPractice && unranked != true }
 

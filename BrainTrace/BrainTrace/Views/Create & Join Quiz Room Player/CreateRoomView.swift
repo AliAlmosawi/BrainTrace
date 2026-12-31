@@ -33,7 +33,12 @@ struct CreateRoomView: View {
     @State private var isCreating = false
     @State private var errorMessage: String?
     @State private var openRoom: RoomEntry?
-    @State private var showAIStudio = false
+    @State private var aiStudio: AIStudioStart?
+    /// How AI Studio opens: on the room's subject, or on "Others".
+    private enum AIStudioStart: String, Identifiable {
+        case subject, others
+        var id: String { rawValue }
+    }
     @State private var subjectSettings = SubjectSettings.shared
 
     private let capacities = [2, 3, 4, 8, 16]
@@ -99,6 +104,10 @@ struct CreateRoomView: View {
                                             subject = option
                                         }
                                         .disabled(!canPick(option))
+                                    }
+                                    // The game has no questions of its own for other topics.
+                                    Button("Others · the AI writes the questions") {
+                                        aiStudio = .others
                                     }
                                 } label: {
                                     row(icon: "puzzlepiece",
@@ -213,7 +222,7 @@ struct CreateRoomView: View {
                     // Opens the AI Question Generator (Feature 6 · Huzaifa). Its questions are played in this room only.
                     if roomQuiz == nil {
                         Button {
-                            showAIStudio = true
+                            aiStudio = .subject
                         } label: {
                             Label("Generate with AI", systemImage: "sparkles")
                         }
@@ -237,12 +246,12 @@ struct CreateRoomView: View {
                 }
             }
         }
-        .sheet(isPresented: $showAIStudio) {
+        .sheet(item: $aiStudio) { start in
             NavigationStack {
-                AIStudioView(subject: subject) { aiQuiz = $0 }
+                AIStudioView(subject: subject, others: start == .others) { aiQuiz = $0 }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { showAIStudio = false }
+                            Button("Close") { aiStudio = nil }
                         }
                     }
             }
@@ -284,14 +293,16 @@ struct CreateRoomView: View {
             return
         }
         let chosenSubject = roomQuiz?.quizSubject ?? subject
-        guard subjectSettings.isOpen(chosenSubject) else {
+        let customSubject = roomQuiz.flatMap { $0.isCustomSubject ? $0.subject.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        guard customSubject != nil || subjectSettings.isOpen(chosenSubject) else {
             errorMessage = "\(chosenSubject.rawValue) is closed by an admin right now. Pick another subject."
             return
         }
         errorMessage = nil
         isCreating = true
         var settings = RoomSettings()
-        settings.subject = roomQuiz?.quizSubject ?? subject
+        settings.subject = chosenSubject
+        settings.customSubject = customSubject
         settings.questionCount = questionCount
         if let quiz = roomQuiz {
             settings.quiz = quiz

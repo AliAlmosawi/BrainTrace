@@ -162,7 +162,8 @@ struct GroupCard: View {
                         .btFont(size: 13, weight: .semibold)
                         .monospacedDigit()
                         .foregroundColor(.btInk)
-                    Text(round.isClosed || score.isFinished ? "\(score.correct)/\(round.questionIDs.count) right"
+                    Text(round.isForfeited(playerID) ? "Disconnected"
+                         : round.isClosed || score.isFinished ? "\(score.correct)/\(round.questionIDs.count) right"
                          : "\(score.answered)/\(round.questionIDs.count) played")
                         .btFont(size: 11)
                         .monospacedDigit()
@@ -196,6 +197,7 @@ private struct HostAutopilot: ViewModifier {
             while !Task.isCancelled {
                 // No admin's app open? Then the players' phones keep the tournament going.
                 if hosts { store.autoAdvanceAll() } else { store.autoAdvanceAsPlayer() }
+                store.checkConnections(isAdmin: hosts)
                 try? await Task.sleep(for: .seconds(1))
             }
         }

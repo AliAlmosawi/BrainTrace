@@ -308,7 +308,8 @@ private struct RoomFlow: View {
                                               questionsTotal: room.questions.count,
                                               won: won,
                                               sharedFirst: shared ? true : nil,
-                                              unranked: room.isUnranked ? true : nil))
+                                              unranked: room.isUnranked ? true : nil,
+                                              customSubject: room.customSubject))
         SavedRooms.add(room.code, userID: session.userID)
     }
 
@@ -726,7 +727,7 @@ private struct RoomMatchView: View {
         VStack(alignment: .leading, spacing: 14) {
             header(number: question.id + 1)
             VStack(alignment: .leading, spacing: 10) {
-                PracticeTagChip(text: "\(room.subject.rawValue.uppercased()) · \((Difficulty(rawValue: question.level) ?? .medium).title.uppercased())")
+                PracticeTagChip(text: "\(room.subjectName.uppercased()) · \((Difficulty(rawValue: question.level) ?? .medium).title.uppercased())")
                 Text(question.text)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Color.btInk)
@@ -771,7 +772,7 @@ private struct RoomMatchView: View {
             if !room.isAIQuiz {
             ReportQuestionButton {
                 reportTarget = ReportTarget(question: ReviewQuestion(question),
-                                            subject: room.subject.rawValue,
+                                            subject: room.subjectName,
                                             level: question.level,
                                             source: "Room \(room.code)", quizID: room.quizID)
             }
@@ -1202,7 +1203,7 @@ private struct RoomReviewView: View {
                         if !room.isAIQuiz {
                         ReportQuestionButton {
                             reportTarget = ReportTarget(question: ReviewQuestion(question),
-                                                        subject: room.subject.rawValue,
+                                                        subject: room.subjectName,
                                                         level: question.level,
                                                         source: "Room \(room.code)", quizID: room.quizID)
                         }

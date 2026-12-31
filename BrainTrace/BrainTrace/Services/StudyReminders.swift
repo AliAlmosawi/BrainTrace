@@ -161,7 +161,7 @@ final class StudyReminders {
 
     /// The played subject with the lowest mastery, or nil before the first match.
     static func weakestSubject(in matches: [MatchRecord]) -> QuizSubject? {
-        let played = Set(matches.map(\.subject))
+        let played = Set(matches.filter { $0.customSubject == nil }.map(\.subject))
         guard !played.isEmpty else { return nil }
         let scores = ProgressCalculator.masteryScores(in: matches)
         return QuizSubject.allCases

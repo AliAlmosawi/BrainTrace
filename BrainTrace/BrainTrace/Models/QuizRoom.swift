@@ -7,7 +7,7 @@
 //  phones can join with the code and see each other in the lobby live.
 //
 //  Document layout:
-//    code, hostID, subject, ceiling, capacity, inviteOnly, secondsPerQuestion,
+//    code, hostID, subject, subjectName ("Others" quizzes), ceiling, capacity, inviteOnly, secondsPerQuestion,
 //    status ("lobby" | "playing" | "closed"), createdAt, startedAt,
 //    questions: [{ text, options, correctIndex, explanation, hint, level }],
 //    players:   { uid: { name, avatar, isHost, ready, joinedAt, answers, finished,
@@ -135,6 +135,8 @@ struct QuizRoom {
     let code: String
     let hostID: String
     let subject: QuizSubject
+    /// The typed topic of an "Others" quiz, e.g. "Football" (`subject` is then just a stand-in).
+    let customSubject: String?
     let ceiling: Int
     let capacity: Int
     let inviteOnly: Bool
@@ -164,6 +166,7 @@ struct QuizRoom {
         self.hostID = hostID
         self.status = status
         subject = QuizSubject(rawValue: data["subject"] as? String ?? "") ?? .logic
+        customSubject = (data["subjectName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         ceiling = data["ceiling"] as? Int ?? 4
         capacity = data["capacity"] as? Int ?? 4
         inviteOnly = data["inviteOnly"] as? Bool ?? true
@@ -216,9 +219,16 @@ struct QuizRoom {
     /// A player's own quiz gives no season points and no win (the author knows the answers).
     var isUnranked: Bool { quizTitle != nil }
 
+    /// What to show as the subject: "Logic", or the typed topic of an "Others" quiz.
+    var subjectName: String { customSubject ?? subject.rawValue }
+
     /// Room setup line, e.g. "Logic · 5 questions · Up to Expert".
     var summary: String {
-        if let quizTitle { return "\(quizTitle) · \(subject.rawValue) · \(questions.count) questions · Unranked" }
+        if let quizTitle {
+            // "AI: Football" already says the subject.
+            let subjectPart = quizTitle.localizedCaseInsensitiveContains(subjectName) ? "" : " · \(subjectName)"
+            return "\(quizTitle)\(subjectPart) · \(questions.count) questions · Unranked"
+        }
         return "\(subject.rawValue) · \(questions.count) questions · Up to \(Difficulty(rawValue: ceiling)?.title ?? "Expert")"
     }
 

@@ -57,6 +57,8 @@ enum RoomError: LocalizedError {
 /// What the host chose on the Create room screen.
 struct RoomSettings {
     var subject: QuizSubject = .logic
+    /// The typed topic when an "Others" quiz is played.
+    var customSubject: String? = nil
     var questionCount = 5
     var capacity = 4
     var ceiling = 4
@@ -142,6 +144,7 @@ enum RoomService {
                 "code": code,
                 "hostID": hostID,
                 "subject": settings.subject.rawValue,
+                "subjectName": settings.customSubject ?? "",
                 "ceiling": settings.ceiling,
                 "capacity": settings.capacity,
                 "inviteOnly": settings.inviteOnly,
@@ -165,6 +168,7 @@ enum RoomService {
                               avatar: AvatarStyle?) async throws -> String {
         var settings = RoomSettings()
         settings.subject = room.subject
+        settings.customSubject = room.customSubject
         settings.questionCount = room.questions.count
         settings.capacity = room.capacity
         settings.ceiling = room.ceiling
@@ -434,7 +438,8 @@ enum RoomSettler {
                                                       questionsTotal: room.questions.count,
                                                       won: won,
                                                       sharedFirst: shared ? true : nil,
-                                                      unranked: room.isUnranked ? true : nil))
+                                                      unranked: room.isUnranked ? true : nil,
+                                                      customSubject: room.customSubject))
         }
         remove(room.code, userID: userID)
     }

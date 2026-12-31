@@ -132,6 +132,9 @@ struct QuizSummaryCard: View {
         case .approved: return "Reviewed · Ready to share"
         case .rejected:
             let note = quiz.reviewNote?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if quiz.questionsToFix > 0 {
+                return "Sent back by an admin · \(quiz.questionsToFix) question\(quiz.questionsToFix == 1 ? "" : "s") to fix"
+            }
             return "Sent back by an admin · " + (note.isEmpty ? "Edit and send again" : "“\(note)”")
         }
     }
@@ -180,6 +183,10 @@ struct QuizSetupScreen: View {
     @Binding var quiz: QuizDraft
     let onContinue: () -> Void
 
+    /// "Others" was picked, so the author types the topic.
+    @State private var pickedOthers = false
+    private var isOthers: Bool { pickedOthers || quiz.isCustomSubject }
+
     private let timeOptions = [15, 30, 45, 60]
 
     private var canContinue: Bool {
@@ -200,13 +207,31 @@ struct QuizSetupScreen: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 QuizFieldLabel("Subject")
-                // One of the game's subjects, so the quiz can be reviewed and played in rooms.
                 Menu {
                     ForEach(QuizSubject.allCases) { option in
-                        Button(option.rawValue) { quiz.subject = option.rawValue }
+                        Button(option.rawValue) {
+                            pickedOthers = false
+                            quiz.subject = option.rawValue
+                        }
+                    }
+                    Button("Others") {
+                        if !isOthers { quiz.subject = "" }
+                        pickedOthers = true
                     }
                 } label: {
-                    QuizMenuLabel(text: quiz.subject.isEmpty ? "Choose a subject" : quiz.subject)
+                    QuizMenuLabel(text: isOthers ? "Others" : quiz.subject.isEmpty ? "Choose a subject" : quiz.subject)
+                }
+                if isOthers {
+                    TextField("Topic name, e.g. Football", text: Binding(
+                        get: { quiz.subject },
+                        set: { quiz.subject = $0; pickedOthers = true }))     // stays open while it's empty
+                        .textInputAutocapitalization(.words)
+                        .btTextFieldStyle()
+                        .onChange(of: quiz.subject) {
+                            if quiz.subject.count > QuizDraft.customSubjectLimit {
+                                quiz.subject = String(quiz.subject.prefix(QuizDraft.customSubjectLimit))
+                            }
+                        }
                 }
             }
 
@@ -282,6 +307,8 @@ struct QuizEditorScreen: View {
             QuizHeadline(eyebrow: "QUIZ CREATOR · 2 OF 3",
                          title: "One good question.",
                          subtitle: "Question \(number) of \(total) · Multiple choice")
+
+            if let note = draft.reviewNote { QuizFeedbackBox(title: "The admin asked for a change", text: note) }
 
             VStack(alignment: .leading, spacing: 8) {
                 QuizFieldLabel("Question")
@@ -391,6 +418,10 @@ struct QuizListScreen: View {
                          title: "Ready for a second look?",
                          subtitle: "\(quiz.displayTitle) · \(quiz.subject) · \(quiz.levelName) · \(quiz.secondsPerQuestion)s")
 
+            if quiz.status == .rejected, let note = quiz.reviewNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                QuizFeedbackBox(title: "Note from the admin", text: note)
+            }
+
             ForEach(Array(quiz.questions.enumerated()), id: \.element.id) { index, question in
                 questionCard(question, index: index)
             }
@@ -404,10 +435,17 @@ struct QuizListScreen: View {
                     .foregroundStyle(Color.btMuted)
             }
 
+            if quiz.questionsToFix > 0 {
+                Text("Open and change the \(quiz.questionsToFix == 1 ? "question" : "\(quiz.questionsToFix) questions") marked “Needs changes” before you send it again.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.btMuted)
+            }
+
+            let canSend = quiz.hasEnoughQuestions && quiz.questionsToFix == 0
             Button("Send for review", action: onSend)
                 .buttonStyle(BTPrimaryButtonStyle())
-                .disabled(!quiz.hasEnoughQuestions)
-                .opacity(quiz.hasEnoughQuestions ? 1 : 0.5)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.5)
         }
     }
 
@@ -428,6 +466,7 @@ struct QuizListScreen: View {
                         .foregroundStyle(Color.btMuted)
                         .lineLimit(1)
                 }
+                if let note = question.reviewNote { QuizFeedbackBox(title: "Needs changes", text: note) }
                 Text("Open \(name)")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.btPrimary)
@@ -441,6 +480,27 @@ struct QuizListScreen: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// An admin's comment, on the question or the quiz it belongs to.
+struct QuizFeedbackBox: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: "exclamationmark.bubble.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.btDanger)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Color.btInk)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.btDangerTint))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -485,4 +545,26 @@ struct QuizPendingScreen: View {
                 .buttonStyle(BTSecondaryButtonStyle())
         }
     }
+}
+
+#Preview("Sent back") {
+    let quiz = QuizDraft(title: "Space basics", subject: "Science", questions: [
+        QuizQuestionDraft(text: "Which planet is closest to the Sun?", options: ["Venus", "Mercury", "Earth", "Mars"], correctIndex: 0,
+                          explanation: "It orbits closest.", reviewNote: "The marked answer is wrong: It's Mercury, not Venus."),
+        QuizQuestionDraft(text: "Which planet has the biggest rings?", options: ["Saturn", "Mars", "Venus", "Earth"], correctIndex: 0,
+                          explanation: "Saturn's rings are the largest."),
+        QuizQuestionDraft(text: "What is at the centre of our solar system?", options: ["The Sun", "Earth", "The Moon", "Jupiter"],
+                          correctIndex: 0, explanation: "Everything orbits the Sun.")
+    ], status: .rejected, reviewNote: "Nice topic, just one small fix.")
+    ScrollView {
+        QuizListScreen(quiz: quiz, onOpenQuestion: { _ in }, onAddQuestion: {}, onSend: {}).padding(20)
+    }
+    .background(BrainTraceBackground())
+}
+
+
+#Preview("Setup · Others") {
+    @Previewable @State var quiz = QuizDraft(title: "World Cup night", subject: "Football")
+    ScrollView { QuizSetupScreen(quiz: $quiz, onContinue: {}).padding(20) }
+        .background(BrainTraceBackground())
 }

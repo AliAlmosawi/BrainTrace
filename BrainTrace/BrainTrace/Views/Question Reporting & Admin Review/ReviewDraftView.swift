@@ -4,8 +4,10 @@
 //
 //  Feature 14 · Admin Review (Sayed Ali).
 //  Figma 16 · Admin question review · 02 / Review one item.
-//  The admin reads a reported question or a submitted quiz, can fix any
-//  question, then approves or rejects it. Rejections carry a note back.
+//  The admin reads a reported question or a submitted quiz, then approves or rejects it.
+//  Only reported questions can be edited here (to fix them). A player's quiz stays their
+//  own words: the admin approves or rejects each question, and a rejected one goes back
+//  with a reason and a comment.
 //
 
 import SwiftUI
@@ -27,14 +29,27 @@ struct ReviewDraftView: View {
     @State private var errorMessage: String?
     @State private var confirm: ReviewStatus?
 
+    /// Quizzes: the decision on each question so far, by question id.
+    @State private var verdicts: [UUID: QuestionVerdict]
+
+    /// Where to scroll after a question is approved. A new value each time, so it always runs.
+    @State private var scrollRequest: ScrollRequest?
+    private struct ScrollRequest: Equatable {
+        let id = UUID()
+        let target: AnyHashable
+    }
+    private static let decisionID = "decision"
+
     private let letters = ["A", "B", "C", "D", "E", "F"]
 
-    init(group: ReviewGroup, isOpen: Bool = true) {
+    /// `verdicts` is only for previews.
+    init(group: ReviewGroup, isOpen: Bool = true, verdicts: [QuestionVerdict] = []) {
         self.group = group
         self.isOpen = isOpen
         let questions = group.lead.questions
         _questions = State(initialValue: questions)
         _original = State(initialValue: questions)
+        _verdicts = State(initialValue: Dictionary(zip(questions.map(\.id), verdicts), uniquingKeysWith: { first, _ in first }))
     }
 
     private var item: ReviewItem { group.lead }
@@ -45,12 +60,17 @@ struct ReviewDraftView: View {
     private var edited: Bool { questions != original }
     /// A report can only be marked as fixed once something was changed.
     private var canApprove: Bool { allComplete && (!isReport || edited) }
-    private var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    // Quizzes: every question needs a decision, then the quiz is approved or goes back as a whole.
+    private var undecidedCount: Int { questions.filter { verdicts[$0.id] == nil }.count }
+    private var rejectedCount: Int { verdicts.values.filter { !$0.isApproved }.count }
+    private var reviewIsFinished: Bool { undecidedCount == 0 && verdicts.values.allSatisfy(\.isFinished) }
 
     var body: some View {
         ZStack {
             BrainTraceBackground()
 
+            ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
@@ -61,12 +81,21 @@ struct ReviewDraftView: View {
 
                     ForEach(Array(questions.enumerated()), id: \.element.id) { index, question in
                         questionCard(question, number: index + 1)
+                            .id(question.id)
                     }
 
-                    if !handledByOther { decisionSection }
+                    if !handledByOther {
+                        if isReport { decisionSection } else { quizDecisionSection.id(Self.decisionID) }
+                    }
                 }
                 .btReadableWidth()
                 .padding()
+            }
+            // Approved a question: go to the next one by itself.
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                withAnimation(.easeInOut(duration: 0.4)) { scroll.scrollTo(request.target, anchor: .top) }
+            }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -166,10 +195,12 @@ struct ReviewDraftView: View {
                     .font(.footnote.bold())
                     .foregroundStyle(Color.btPrimary)
                 Spacer()
-                Button("Edit") { editing = question }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.btPrimary)
-                    .disabled(handledByOther)
+                if isReport {
+                    Button("Edit") { editing = question }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.btPrimary)
+                        .disabled(handledByOther)
+                }
             }
             Text(question.text)
                 .font(.headline)
@@ -195,8 +226,11 @@ struct ReviewDraftView: View {
                     .foregroundStyle(Color.btMuted)
             }
             if !question.isComplete {
-                BTErrorText(message: "Fill in the question and every answer, and make sure no two answers are the same.")
+                BTErrorText(message: isReport
+                            ? "Fill in the question and every answer, and make sure no two answers are the same."
+                            : "Something is missing here, or two answers are the same. Reject this question.")
             }
+            if !isReport, !handledByOther { verdictControls(question, number: number) }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -205,11 +239,10 @@ struct ReviewDraftView: View {
 
     private var decisionSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(isReport ? "Admin note (optional)" : "Note to the author")
+            Text("Admin note (optional)")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.btInk)
-            TextField(isReport ? "What did you change?" : "Required when sending it back",
-                      text: $note, axis: .vertical)
+            TextField("What did you change?", text: $note, axis: .vertical)
                 .lineLimit(2...5)
                 .btTextFieldStyle()
 
@@ -226,23 +259,124 @@ struct ReviewDraftView: View {
                 confirm = .approved
             } label: {
                 if isSaving { ProgressView().tint(.btActionInk) }
-                else { Text(isReport ? "Mark as fixed" : "Approve quiz") }
+                else { Text("Mark as fixed") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
             .disabled(isSaving || !canApprove)
             .opacity(canApprove ? 1 : 0.5)
 
-            Button(isReport ? (group.items.count > 1 ? "Dismiss all \(group.items.count) reports" : "Dismiss report") : "Send back for changes") {
+            Button(group.items.count > 1 ? "Dismiss all \(group.items.count) reports" : "Dismiss report") {
                 confirm = .rejected
             }
             .buttonStyle(BTSecondaryButtonStyle())
-            .disabled(isSaving || (!isReport && !hasNote))
-            .opacity(!isReport && !hasNote ? 0.5 : 1)
+            .disabled(isSaving)
 
-            Text(isReport
-                 ? (edited ? "" : "Edit the question to mark it as fixed. ") + "Dismiss if the question is fine as it is."
-                    + (item.quizID == nil ? "" : " This one is from a player's quiz, so the correction goes to that quiz.")
-                 : "Approved quizzes can be shared and played. Sent-back quizzes return to the author with your note.")
+            Text((edited ? "" : "Edit the question to mark it as fixed. ") + "Dismiss if the question is fine as it is."
+                 + (item.quizID == nil ? "" : " This one is from a player's quiz, so the correction goes to that quiz."))
+                .font(.footnote)
+                .foregroundStyle(Color.btMuted)
+        }
+    }
+
+    // MARK: Quiz: approve or reject each question
+
+    /// Approve / Reject under a question. Rejecting opens the reason and comment.
+    @ViewBuilder
+    private func verdictControls(_ question: ReviewQuestion, number: Int) -> some View {
+        let verdict = verdicts[question.id]
+        HStack(spacing: 10) {
+            verdictButton("Approve", icon: "checkmark", color: .btPrimary, isOn: verdict?.isApproved == true,
+                          label: "Approve question \(number)") {
+                verdicts[question.id] = QuestionVerdict(isApproved: true)
+                scrollToNext(after: question)
+            }
+            .disabled(!question.isComplete)
+            .opacity(question.isComplete ? 1 : 0.5)
+            verdictButton("Reject", icon: "xmark", color: .btDanger, isOn: verdict?.isApproved == false,
+                          label: "Reject question \(number)") {
+                if verdict?.isApproved != false { verdicts[question.id] = QuestionVerdict(isApproved: false) }
+            }
+        }
+        .disabled(isSaving)
+        .padding(.top, 4)
+
+        if let verdict, !verdict.isApproved {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Reason for rejecting")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.btInk)
+                Menu {
+                    ForEach(ReportReason.allCases) { reason in
+                        Button(reason.label) { verdicts[question.id]?.reason = reason }
+                    }
+                } label: {
+                    QuizMenuLabel(text: verdict.reason?.label ?? "Choose a reason")
+                }
+                TextField(verdict.reason == .other ? "Comment (required)" : "Comment for the author (optional)",
+                          text: Binding(get: { verdicts[question.id]?.comment ?? "" },
+                                        set: { verdicts[question.id]?.comment = String($0.prefix(QuestionVerdict.commentLimit)) }),
+                          axis: .vertical)
+                    .lineLimit(2...5)
+                    .btTextFieldStyle()
+                Text("\(verdict.comment.count)/\(QuestionVerdict.commentLimit)")
+                    .font(.caption)
+                    .foregroundStyle(Color.btMuted)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.btDangerTint))
+            .transition(.opacity)
+        }
+    }
+
+    /// The next question without a decision (then any skipped above), or the final buttons.
+    private func scrollToNext(after question: ReviewQuestion) {
+        let index = questions.firstIndex { $0.id == question.id } ?? 0
+        let next = (questions[(index + 1)...] + questions[..<index]).first { verdicts[$0.id] == nil }
+        scrollRequest = ScrollRequest(target: next.map { AnyHashable($0.id) } ?? AnyHashable(Self.decisionID))
+    }
+
+    private func verdictButton(_ title: String, icon: String, color: Color, isOn: Bool, label: String,
+                               action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(isOn ? Color.btOnPrimary : color)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Capsule().fill(isOn ? color : .clear))
+                .overlay(Capsule().strokeBorder(color, lineWidth: isOn ? 0 : 1.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private var quizDecisionSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Note about the whole quiz (optional)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.btInk)
+            TextField("E.g. nice topic, just two small fixes", text: $note, axis: .vertical)
+                .lineLimit(2...5)
+                .btTextFieldStyle()
+
+            if let errorMessage { BTErrorText(message: errorMessage) }
+
+            Button {
+                confirm = rejectedCount == 0 ? .approved : .rejected
+            } label: {
+                if isSaving { ProgressView().tint(.btActionInk) }
+                else { Text(rejectedCount == 0 ? "Approve quiz" : "Send back · \(rejectedCount) to fix") }
+            }
+            .buttonStyle(BTPrimaryButtonStyle())
+            .disabled(isSaving || !reviewIsFinished)
+            .opacity(reviewIsFinished ? 1 : 0.5)
+
+            Text(undecidedCount > 0 ? "Approve or reject every question first (\(undecidedCount) left)."
+                 : !reviewIsFinished ? "Choose a reason for each rejected question."
+                 : rejectedCount == 0 ? "Every question is approved, so the author can play this quiz in a room."
+                 : "The author sees your comment on each rejected question, fixes it and sends the quiz again.")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
         }
@@ -274,7 +408,8 @@ struct ReviewDraftView: View {
         errorMessage = nil
         Task {
             do {
-                try await ReviewService.decide(group, status: status, questions: questions, note: note)
+                try await ReviewService.decide(group, status: status, questions: questions,
+                                               verdicts: isReport ? [] : questions.compactMap { verdicts[$0.id] }, note: note)
                 isDone = true
                 dismiss()
             } catch {
@@ -373,6 +508,18 @@ private func previewGroup() -> ReviewGroup {
 
 #Preview("Reported by 3") {
     NavigationStack { ReviewDraftView(group: previewGroup()) }
+}
+
+#Preview("Submitted quiz") {
+    let question = previewGroup().lead.questions[0].firestoreData
+    let quiz = ReviewItem(id: "quiz", data: ["kind": "quiz", "status": "open", "title": "Space basics", "subject": "Science",
+                                             "level": 2, "source": "Quiz Creator", "questions": [question, question],
+                                             "submittedBy": "maya", "submitterName": "Maya"])!
+    NavigationStack {
+        ReviewDraftView(group: ReviewGroup(quiz),
+                        verdicts: [QuestionVerdict(isApproved: false, reason: .wrongAnswer, comment: "It's Mercury, not Venus."),
+                                   QuestionVerdict(isApproved: true)])
+    }
 }
 
 #Preview("Handled by another admin") {

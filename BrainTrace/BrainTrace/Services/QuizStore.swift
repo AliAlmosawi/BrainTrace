@@ -129,6 +129,12 @@ final class QuizStore {
             case .rejected:
                 quizzes[index].status = .rejected
                 quizzes[index].reviewNote = decision.decisionNote
+                // Each rejected question carries its own reason (questions can't change while pending).
+                if decision.verdicts.count == quizzes[index].questions.count {
+                    for (n, verdict) in decision.verdicts.enumerated() {
+                        quizzes[index].questions[n].reviewNote = verdict.authorNote
+                    }
+                }
             case .open:
                 break
             }

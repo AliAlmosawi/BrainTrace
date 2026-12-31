@@ -186,7 +186,9 @@ struct TournamentDetailView: View {
             let you = store.standings(for: t).first(where: \.isYou)
             return ("flag", "Eliminated in \(t.roundName(round).lowercased())",
                     "You share \(you?.placeText ?? "–") of \(t.bracketPlayerIDs.count). Follow the bracket to see who wins.")
-        case .upcoming(let round, _), .playing(let round, _), .waitingForGroup(let round, _), .advanced(let round):
+        case .forfeited(let round, _):
+            return ("wifi.slash", "You were disconnected", "You didn't get back within a minute, so \(t.roundName(round).lowercased()) went on without you.")
+        case .upcoming(let round, _), .playing(let round, _), .waitingForGroup(let round, _), .advanced(let round), .wonByForfeit(let round, _):
             return ("play.circle", "You're in \(t.roundName(round).lowercased())", "Open the tournament to play your group.")
         case .waitingForDraw:
             if phase == .live {
@@ -250,7 +252,7 @@ struct TournamentDetailView: View {
             case .playing(let round, _):
                 primary(Date() < round.closesAt ? "Play \(t.roundName(round).lowercased())" : "Open tournament") { showPlay = true }
                 secondary("View bracket") { showBracket = true }
-            case .upcoming, .waitingForGroup, .advanced:
+            case .upcoming, .waitingForGroup, .advanced, .wonByForfeit, .forfeited:
                 primary("Open tournament") { showPlay = true }
                 secondary("View bracket") { showBracket = true }
             case .eliminated:

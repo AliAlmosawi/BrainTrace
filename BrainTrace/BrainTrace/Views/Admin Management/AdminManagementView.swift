@@ -120,7 +120,7 @@ struct AdminManagementView: View {
             BTRowGroup {
                 NavigationLink { AdminQueueView() } label: {
                     BTListRow(icon: "checklist", title: "Open the review queue",
-                              subtitle: "Approve, fix or reject reported questions and quizzes")
+                              subtitle: "Fix reported questions, approve quizzes or send them back")
                 }
                 .buttonStyle(.plain)
             }

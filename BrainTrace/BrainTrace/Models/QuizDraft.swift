@@ -34,6 +34,8 @@ struct QuizQuestionDraft: Identifiable, Hashable, Codable {
     var options = ["", "", "", ""]              // A, B, C, D
     var correctIndex = -1                       // -1 = the author has not chosen yet
     var explanation = ""
+    /// Why an admin rejected this question, until the author changes it.
+    var reviewNote: String? = nil
 
     /// A question can be saved when the question, all four answers and the explanation are filled in,
     /// and the author has picked which answer is correct.
@@ -96,16 +98,26 @@ struct QuizDraft: Identifiable, Hashable, Codable {
         return "\(subjectPart)\(levelName) · \(questionCountText)"
     }
 
-    /// The subject as one of the game's subjects (older quizzes stored free text).
+    /// The subject as one of the game's four; an "Others" topic falls back to Logic, so check `isCustomSubject`.
     var quizSubject: QuizSubject {
         QuizSubject.allCases.first { $0.rawValue.lowercased() == subject.qcTrimmed.lowercased() } ?? .logic
     }
+
+    /// true for an "Others" quiz, whose subject is a typed topic (e.g. "Football").
+    var isCustomSubject: Bool {
+        !subject.qcTrimmed.isEmpty
+        && !QuizSubject.allCases.contains { $0.rawValue.lowercased() == subject.qcTrimmed.lowercased() }
+    }
+    static let customSubjectLimit = 30
 
     /// Rooms need at least this many questions (same as RoomService.minimumQuestions).
     static let minimumQuestions = 3
     var completeQuestionCount: Int { questions.filter(\.isComplete).count }
     /// Enough complete questions to send for review and play in a room.
     var hasEnoughQuestions: Bool { completeQuestionCount >= Self.minimumQuestions }
+
+    /// Questions an admin rejected that haven't been changed yet.
+    var questionsToFix: Int { questions.filter { $0.reviewNote != nil }.count }
 
     /// Only quizzes an admin approved can be played in a room (Feature 14 review).
     var canUseInRoom: Bool { status == .approved && hasEnoughQuestions }

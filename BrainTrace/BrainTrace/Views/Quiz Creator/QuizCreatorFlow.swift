@@ -174,6 +174,8 @@ struct QuizCreatorFlow: View {
     private func saveQuestion(_ question: QuizQuestionDraft, at index: Int?) {
         var saved = question
         if let index, working.questions.indices.contains(index) {
+            // Really changed: the admin's comment is dealt with.
+            if saved != working.questions[index] { saved.reviewNote = nil }
             working.questions[index] = saved
         } else {
             if saved.title.isEmpty { saved.title = "Question \(working.questions.count + 1)" }

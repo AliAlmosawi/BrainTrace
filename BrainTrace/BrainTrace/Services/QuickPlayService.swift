@@ -37,7 +37,7 @@ enum QuickPlayService {
             .compactMap { document -> (room: QuizRoom, created: Date)? in
                 let data = document.data()
                 guard let room = QuizRoom(code: document.documentID, data: data),
-                      !room.isFull, room.player(userID) == nil, isOpen(room.subject),
+                      !room.isFull, room.player(userID) == nil, room.customSubject != nil || isOpen(room.subject),
                       room.isCodeOpen, let created = room.createdAt else { return nil }
                 return (room, created)
             }

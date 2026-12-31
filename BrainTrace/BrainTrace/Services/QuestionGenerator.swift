@@ -25,7 +25,8 @@ enum QuestionFormat: String, CaseIterable, Identifiable {
 
 struct GenerationRequest {
     var topic: String
-    var subject: QuizSubject = .logic
+    /// "Logic", or "General knowledge" for a topic under "Others".
+    var subjectName: String = QuizSubject.logic.rawValue
     var count: Int = 5
     /// One difficulty for the whole batch, 1 (Easy) to 4 (Expert).
     var level: Int = 1
@@ -55,6 +56,8 @@ struct GeneratedQuestion: Identifiable {
 struct QualityReport {
     var kept: [GeneratedQuestion]
     var removedReasons: [String]
+    /// false when the AI couldn't answer the questions a second time (offline or too many requests).
+    var answersChecked = true
     var removedCount: Int { removedReasons.count }
 }
 
@@ -144,7 +147,10 @@ enum QuestionGenerator {
             do {
                 let response = try await model.generateContent(prompt(request))
                 guard let text = response.text, !text.isEmpty else { throw GeneratorError.empty }
-                let report = QualityFilter.filter(try decode(text).questions, request: request)
+                var report = QualityFilter.filter(try decode(text).questions, request: request)
+                await doubleCheck(&report)
+                // The AI was asked for 2 extra so a few can be dropped; more than the count aren't needed.
+                report.kept = Array(report.kept.prefix(request.count))
                 if !report.kept.isEmpty { return report }
                 lastError = .noUsable(report.removedCount)
             } catch let error as GeneratorError {
@@ -155,6 +161,18 @@ enum QuestionGenerator {
             }
         }
         throw lastError
+    }
+
+    /// Drops questions whose marked answer isn't the one the AI picks when it's asked again.
+    private static func doubleCheck(_ report: inout QualityReport) async {
+        let verdicts = await AnswerChecker.check(report.kept.map {
+            AnswerChecker.Item(text: $0.text, options: $0.options, marked: [$0.correctIndex])
+        })
+        report.answersChecked = verdicts != nil
+        guard let verdicts else { return }
+        let wrong = zip(report.kept, verdicts).filter { $0.1 == false }.map(\.0)
+        report.kept.removeAll { question in wrong.contains { $0.id == question.id } }
+        report.removedReasons += wrong.map { "“\($0.text.prefix(60))…”: a second check gave a different answer" }
     }
 
     /// What each level means, in words the model can follow. Without this Gemini
@@ -199,7 +217,7 @@ enum QuestionGenerator {
         library. What follows?" Example (science): "A plant is kept in a sealed jar in bright light for a \
         week. What happens to the amount of carbon dioxide in the jar, and why?"
 
-        Subject: \(r.subject.rawValue)
+        Subject: \(r.subjectName)
         Topic: \(r.topic.trimmingCharacters(in: .whitespacesAndNewlines))
         Number of questions: \(r.count + 2), all at level \(r.safeLevel). Set "difficulty" to \(r.safeLevel).
 
@@ -290,8 +308,7 @@ enum QualityFilter {
                                           explanation: explanation, hints: Array(hints.prefix(2)),
                                           whyOthers: (item.whyOthers ?? []).map { clean($0) }, level: level))
         }
-        // The AI is asked for 2 extra so a few can be dropped; the extras beyond the count aren't "removed".
-        return QualityReport(kept: Array(kept.prefix(request.count)), removedReasons: reasons)
+        return QualityReport(kept: kept, removedReasons: reasons)
     }
 
     private static func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }

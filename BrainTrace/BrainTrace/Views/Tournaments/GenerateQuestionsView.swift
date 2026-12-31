@@ -34,6 +34,7 @@ struct GenerateQuestionsView: View {
     @State private var wasStopped = false
     @State private var results: [TournamentQuestion]?
     @State private var removedCount = 0
+    @State private var uncheckedCount = 0
     @State private var errorMessage: String?
 
     init(subjectName: String, quizSubject: QuizSubject?, level: Int,
@@ -202,7 +203,7 @@ struct GenerateQuestionsView: View {
             .opacity(topicCheck.isValid ? 1 : 0.5)
 
 
-            Text("Each question is checked for missing answers, repeats and \"all of the above\" before you see it.")
+            Text("Each question is checked for missing answers and repeats. Then the AI answers it again on its own, and it's removed if the two answers differ.")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
         }
@@ -239,7 +240,9 @@ struct GenerateQuestionsView: View {
             Text("\(questions.count) question\(questions.count == 1 ? "" : "s") ready")
                 .font(.title2).bold()
                 .foregroundStyle(.white)
-            Text(removedCount == 0
+            Text(uncheckedCount > 0
+                 ? "\(uncheckedCount) of the answers couldn't be double-checked, so look them over."
+                 : removedCount == 0
                  ? "Every question passed the quality check."
                  : "\(removedCount) removed by the quality check.")
                 .font(.footnote)
@@ -372,6 +375,7 @@ struct GenerateQuestionsView: View {
             do {
                 let result = try await TournamentAI.generate(request) { ready in readyCount = ready }
                 removedCount = result.removed
+                uncheckedCount = result.unchecked
                 results = result.questions
                 if result.questions.count < count && !wasStopped {
                     errorMessage = result.hitLimit

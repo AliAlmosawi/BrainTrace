@@ -53,7 +53,7 @@ struct MatchDetailView: View {
                     Text("\(ProgressCalculator.dayLabel(for: record.date)) · \(record.mode.rawValue)")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AchievementTheme.accent)
-                    Text("\(record.subject.rawValue) match")
+                    Text("\(record.subjectName) match")
                         .font(.largeTitle.weight(.bold))
                     Text(resultText)
                         .font(.headline)
@@ -74,10 +74,12 @@ struct MatchDetailView: View {
 
                 // What the match did to progress
                 VStack(spacing: 0) {
-                    detailRow("\(record.subject.rawValue) mastery",
-                              value: "\(entry.masteryBefore) → \(entry.masteryAfter)",
-                              change: entry.masteryChange)
-                    Divider()
+                    if record.customSubject == nil {
+                        detailRow("\(record.subject.rawValue) mastery",
+                                  value: "\(entry.masteryBefore) → \(entry.masteryAfter)",
+                                  change: entry.masteryChange)
+                        Divider()
+                    }
                     detailRow("XP earned", value: "+\(ProgressCalculator.experience(for: record))", change: nil)
                     Divider()
                     detailRow("70% right on Hard or Expert", value: record.isHighTierSolve ? "Yes" : "No", change: nil)

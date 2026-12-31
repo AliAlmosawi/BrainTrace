@@ -16,6 +16,8 @@ struct AIStudioView: View {
 
     @State private var topic = ""
     @State private var subject: QuizSubject
+    /// "Others": any topic outside the game's four subjects.
+    @State private var isOthers: Bool
     @State private var format: QuestionFormat = .multipleChoice
     @State private var count = 5
     @State private var level: Int
@@ -33,17 +35,21 @@ struct AIStudioView: View {
     /// The host chose to play these questions in the room they're setting up.
     var onUse: (QuizDraft) -> Void
 
-    init(subject: QuizSubject = .logic, onUse: @escaping (QuizDraft) -> Void = { _ in }) {
+    init(subject: QuizSubject = .logic, others: Bool = false, onUse: @escaping (QuizDraft) -> Void = { _ in }) {
         self.onUse = onUse
         _subject = State(initialValue: subject)
+        _isOthers = State(initialValue: others)
         // Starts at the player's starting level from setup, kept inside 1–4.
         _level = State(initialValue: min(max(PlayerStore.shared.settings.startingLevel, 1), 4))
     }
 
     private var topicCheck: TopicCheck { TopicCheck(topic) }
 
+    private var subjectName: String { isOthers ? "Others" : subject.rawValue }
+
     private var suggestions: [String] {
-        switch subject {
+        if isOthers { return ["Football", "Geography", "Music", "Healthy eating"] }
+        return switch subject {
         case .logic: ["Syllogisms", "If-then statements", "Number patterns", "Logical fallacies"]
         case .science: ["Photosynthesis", "Newton's laws", "The water cycle", "Cells"]
         case .history: ["Ancient Dilmun", "World War I", "The Silk Road", "The Industrial Revolution"]
@@ -119,13 +125,25 @@ struct AIStudioView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 label("SUBJECT")
-                HStack(spacing: 8) {
-                    ForEach(QuizSubject.allCases) { option in
-                        chip(option.rawValue, selected: subject == option) {
-                            if subject != option && suggestions.contains(topic) { topic = "" }
-                            subject = option
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(QuizSubject.allCases) { option in
+                            chip(option.rawValue, selected: !isOthers && subject == option) {
+                                if (isOthers || subject != option) && suggestions.contains(topic) { topic = "" }
+                                isOthers = false
+                                subject = option
+                            }
+                        }
+                        chip("Others", selected: isOthers) {
+                            if !isOthers && suggestions.contains(topic) { topic = "" }
+                            isOthers = true
                         }
                     }
+                }
+                if isOthers {
+                    Text("Any topic outside the four subjects. Type it in the box above.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.btMuted)
                 }
             }
 
@@ -170,7 +188,7 @@ struct AIStudioView: View {
             .disabled(isGenerating || !topicCheck.isValid)
             .opacity(topicCheck.isValid ? 1 : 0.5)
 
-            Text("Each question is checked for missing answers, repeats, \"all of the above\" and hints that give the answer away.")
+            Text("Each question is checked for missing answers, repeats and hints that give the answer away. Then the AI answers it again on its own, and it's removed if the two answers differ.")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
         }
@@ -181,14 +199,15 @@ struct AIStudioView: View {
     @ViewBuilder
     private func results(_ report: QualityReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(generatedTopic.uppercased()) · \(subject.rawValue.uppercased())")
+            Text("\(generatedTopic.uppercased()) · \(subjectName.uppercased())")
                 .font(.caption).bold()
                 .tracking(1.2)
                 .foregroundStyle(.white.opacity(0.75))
             Text("\(report.kept.count) question\(report.kept.count == 1 ? "" : "s") ready")
                 .font(.title2).bold()
                 .foregroundStyle(.white)
-            Text(report.removedCount == 0
+            Text(!report.answersChecked ? "The answers couldn't be double-checked this time, so look them over."
+                 : report.removedCount == 0
                  ? "Every question passed the quality check."
                  : "\(report.removedCount) removed by the quality check.")
                 .font(.footnote)
@@ -253,7 +272,7 @@ struct AIStudioView: View {
     private func roomQuiz(_ questions: [GeneratedQuestion]) -> QuizDraft {
         var quiz = QuizDraft()
         quiz.title = "AI: " + generatedTopic
-        quiz.subject = subject.rawValue
+        quiz.subject = isOthers ? generatedTopic : subject.rawValue
         quiz.level = questions.first?.level ?? level
         quiz.questions = questions.map {
             QuizQuestionDraft(text: $0.text, options: $0.options, correctIndex: $0.correctIndex,
@@ -336,7 +355,7 @@ struct AIStudioView: View {
     private func generate() {
         isGenerating = true
         errorMessage = nil
-        let request = GenerationRequest(topic: topic, subject: subject, count: count,
+        let request = GenerationRequest(topic: topic, subjectName: isOthers ? "General knowledge" : subject.rawValue, count: count,
                                         level: level, format: format)
         Task {
             do {
@@ -365,5 +384,10 @@ struct AIStudioView: View {
 
 #Preview {
     NavigationStack { AIStudioView() }
+        .previewEnvironment()
+}
+
+#Preview("Others") {
+    NavigationStack { AIStudioView(others: true) }
         .previewEnvironment()
 }

@@ -6,7 +6,8 @@
 //  Unlike the AI Studio generator (multiple choice / true-false only), this one can
 //  write every tournament question type: multiple choice, true or false, fill in the
 //  blank, pick all that apply and put in order. Each question is checked with the
-//  same rules as the manual editor (TournamentStore.validated) before the admin sees it.
+//  same rules as the manual editor (TournamentStore.validated), and its answer is worked
+//  out a second time (AnswerChecker), before the admin sees it.
 //
 
 import Foundation
@@ -28,6 +29,8 @@ enum TournamentAI {
     struct Result {
         var questions: [TournamentQuestion]
         var removed: Int
+        /// Questions whose answers the AI couldn't check a second time.
+        var unchecked = 0
         /// The AI's requests-per-minute limit was reached before every question was made.
         var hitLimit = false
     }
@@ -55,13 +58,13 @@ enum TournamentAI {
                 multipleChoice and multiSelect: 4 to 6 different options. trueFalse: ["True", "False"]. \
                 ordering: 3-6 items in the CORRECT order. fillBlank: leave empty.
                 """, minItems: 0, maxItems: maxOptions),
-            "correctIndex": .integer(description: "multipleChoice / trueFalse: 0-based index of the right option (True = 0, False = 1). Required for those types."),
-            "correctIndices": .array(items: .integer(), description: "multiSelect: 0-based indexes of every right option (2 or more)",
+            "correctIndex": .integer(description: "multipleChoice / trueFalse: 0-based index of the right option (True = 0, False = 1). Every other type: -1."),
+            "correctIndices": .array(items: .integer(), description: "multiSelect: 0-based indexes of every right option (2 or more). Every other type: empty.",
                                      maxItems: maxOptions - 1),
-            "acceptedAnswers": .array(items: .string(), description: "fillBlank: the answer, plus other accepted spellings",
+            "acceptedAnswers": .array(items: .string(), description: "fillBlank: the answer, plus other accepted spellings. Every other type: empty.",
                                       maxItems: 5),
             "explanation": .string(description: "1-2 sentences on why the answer is right")
-        ], optionalProperties: ["options", "correctIndex", "correctIndices", "acceptedAnswers", "explanation"])
+        ])      // Nothing is optional: the AI left out the right answer whenever it was allowed to.
         let schema = Schema.object(properties: ["questions": .array(items: item)])
         return FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(
             modelName: QuestionGenerator.modelName,
@@ -74,7 +77,7 @@ enum TournamentAI {
     static let minOptions = 4, maxOptions = 6
     /// Questions asked for per AI call. All batches are sent at the same time. Kept fairly
     /// large because the free AI plan allows only 15 requests a minute: 100 questions are
-    /// 5 calls, 25 are 2, 10 are 1.
+    /// 5 calls, 25 are 2, 10 are 1, and each has a second call that checks the answers.
     private static let batchSize = 20
 
     /// Makes `request.count` questions. The batches run side by side, so 25 questions take
@@ -93,6 +96,7 @@ enum TournamentAI {
         var kept: [TournamentQuestion] = []
         var seen = Set(request.avoid.map { $0.lowercased() })
         var removed = 0
+        var unchecked = Set<UUID>()
         var failedRounds = 0
         var lastError: Error = GeneratorError.empty
 
@@ -138,6 +142,7 @@ enum TournamentAI {
                         for question in result.questions where kept.count < target {
                             guard seen.insert(question.text.lowercased()).inserted else { removed += 1; continue }
                             kept.append(question)
+                            if result.unchecked > 0 { unchecked.insert(question.id) }
                             gotAny = true
                         }
                         progress(min(kept.count, target))
@@ -158,7 +163,7 @@ enum TournamentAI {
         // Stopped with nothing ready: no error message, the admin chose to stop.
         if kept.isEmpty && Task.isCancelled { throw CancellationError() }
         guard !kept.isEmpty else { throw lastError }
-        return Result(questions: Array(kept.prefix(target)), removed: removed,
+        return Result(questions: Array(kept.prefix(target)), removed: removed, unchecked: unchecked.count,
                       hitLimit: hitLimit && kept.count < target)
     }
 
@@ -190,7 +195,7 @@ enum TournamentAI {
             do {
                 let response = try await withTimeout(callLimit) { try await model.generateContent(text) }
                 guard let text = response.text, !text.isEmpty else { throw GeneratorError.empty }
-                let result = check(try decode(text).questions, request: request)
+                let result = await doubleCheck(check(try decode(text).questions, request: request))
                 if !result.questions.isEmpty { return result }
                 lastError = .noUsable(result.removed)
             } catch let error as GeneratorError {
@@ -216,7 +221,7 @@ enum TournamentAI {
         throw lastError
     }
 
-    fileprivate struct TimedOut: Error {}
+    struct TimedOut: Error {}
 
     /// The AI said "too many requests" (free plan: 15 a minute).
     struct RateLimited: LocalizedError {
@@ -237,8 +242,8 @@ enum TournamentAI {
     /// Runs `operation`, but gives up after `seconds` or as soon as the calling task is
     /// cancelled, even if the operation itself ignores cancellation (a network call
     /// that never answers). The late answer, if any, is thrown away.
-    fileprivate static func withTimeout<T: Sendable>(_ seconds: TimeInterval,
-                                                 _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+    static func withTimeout<T: Sendable>(_ seconds: TimeInterval,
+                                         _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let box = ResumeOnce<T>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -343,6 +348,26 @@ enum TournamentAI {
     }
 
     // MARK: Checking
+
+    /// Drops questions whose marked answer isn't the one the AI gives when it's asked again.
+    /// If that second request doesn't work, the questions are kept and counted as unchecked.
+    private static func doubleCheck(_ result: Result) async -> Result {
+        let verdicts = await AnswerChecker.check(result.questions.map { question in
+            let marked: Set<Int> = switch question.kind {
+            case .multipleChoice, .trueFalse: [question.correctIndex]
+            case .multiSelect: Set(question.correctIndices)
+            case .fillBlank, .ordering: []
+            }
+            return AnswerChecker.Item(text: question.text, options: question.options, marked: marked,
+                                      isOrdering: question.kind == .ordering, accepted: question.acceptedAnswers)
+        })
+        var result = result
+        guard let verdicts else { result.unchecked = result.questions.count; return result }
+        let agreed = zip(result.questions, verdicts).filter { $0.1 != false }.map(\.0)
+        result.removed += result.questions.count - agreed.count
+        result.questions = agreed
+        return result
+    }
 
     fileprivate static func check(_ items: [Item], request: Request) -> Result {
         var kept: [TournamentQuestion] = []

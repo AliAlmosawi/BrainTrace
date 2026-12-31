@@ -213,6 +213,8 @@ struct TournamentRound: Identifiable, Codable, Hashable {
     var startedAt: Date              // can be a few seconds ahead: a short break between rounds
     var closesAt: Date
     var isClosed = false
+    /// Players who lost connection and didn't come back in time. They can't win their group.
+    var forfeits: [String]? = nil
 
     var id: Int { number }
     var isFinal: Bool { groups.count == 1 }
@@ -220,6 +222,15 @@ struct TournamentRound: Identifiable, Codable, Hashable {
 
     func group(of playerID: String) -> MatchGroup? {
         groups.first { $0.playerIDs.contains(playerID) }
+    }
+
+    func isForfeited(_ playerID: String) -> Bool { forfeits?.contains(playerID) == true }
+
+    /// The only player left in a group after everyone else lost connection: they win it.
+    func winnerByForfeit(of group: MatchGroup) -> String? {
+        guard !group.isBye else { return nil }
+        let left = group.playerIDs.filter { !isForfeited($0) }
+        return left.count == 1 ? left.first : nil
     }
 }
 

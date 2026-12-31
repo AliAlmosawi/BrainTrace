@@ -135,22 +135,27 @@ enum ReviewService {
     // MARK: Admins
 
     /// Approves or rejects a quiz, or every report of one question together. `questions` holds
-    /// any edits the admin made. Approving a report also puts the corrected question into the
+    /// any edits the admin made to a reported question. Approving a report also puts the corrected question into the
     /// game (QuestionPool), or into the player's quiz it came from.
     ///
     /// Everything happens in one transaction: if another admin decided first, nothing is
     /// changed and `alreadyHandled` is thrown.
     static func decide(_ group: ReviewGroup, status: ReviewStatus,
-                       questions: [ReviewQuestion], note: String) async throws {
+                       questions: [ReviewQuestion], verdicts: [QuestionVerdict] = [], note: String) async throws {
         let uid = try currentUserID()
         let documents = group.items.map { queue.document($0.id) }
-        let decision: [String: Any] = [
+        var decision: [String: Any] = [
             "status": status.rawValue,
-            "questions": questions.map(\.firestoreData),
             "decisionNote": note.trimmingCharacters(in: .whitespacesAndNewlines),
             "decidedBy": uid,
             "decidedAt": FieldValue.serverTimestamp()
         ]
+        // Admins only change reported questions. A submitted quiz keeps its author's words.
+        if group.isReport {
+            decision["questions"] = questions.map(\.firestoreData)
+        } else {
+            decision["questionReviews"] = verdicts.map(\.firestoreData)
+        }
 
         // Where a correction goes: the player's quiz, or the questions of the game.
         var quizDocument: DocumentReference?
@@ -170,7 +175,7 @@ enum ReviewService {
 
         do {
             // The block runs off the main thread, so it only uses the values prepared above.
-            _ = try await Firestore.firestore().runTransaction { [quizDocument, published] transaction, errorPointer in
+            _ = try await Firestore.firestore().runTransaction { [quizDocument, published, decision] transaction, errorPointer in
                 do {
                     // A transaction has to read everything before it writes.
                     for document in documents {

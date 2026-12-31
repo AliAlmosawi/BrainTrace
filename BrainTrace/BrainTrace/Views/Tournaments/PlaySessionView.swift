@@ -34,6 +34,8 @@ struct PlaySessionView: View {
             VStack(spacing: 0) {
                 BrandHeader(onBack: back)
 
+                ConnectionBanner(tournamentID: tournamentID)
+
                 if let t = tournament {
                     content(t)
                 } else {
@@ -128,6 +130,9 @@ struct PlaySessionView: View {
     private func currentQuestion(_ t: Tournament, _ round: TournamentRound) -> TournamentQuestion? {
         let play = store.roundPlay(in: t.id, round: round.number)
         let questions = t.questions(in: round)
+        // The match is already over because someone lost connection.
+        let me = store.currentUserID ?? ""
+        if round.isForfeited(me) || round.group(of: me).flatMap({ round.winnerByForfeit(of: $0) }) != nil { return nil }
         return play.isFinished || !questions.indices.contains(play.currentIndex) ? nil : questions[play.currentIndex]
     }
 
@@ -218,6 +223,20 @@ struct PlaySessionView: View {
             GroupCard(tournament: t, round: round, group: group, title: "Your group · live")
             OtherGroupsSection(tournament: t, round: round)
             miniBracket(t)
+
+        case .wonByForfeit(let round, let group):
+            GroupWinCard(tournament: t, round: round, group: group,
+                         nextText: round.isFinal ? "The final standings are on their way."
+                             : "Stay here. The next round starts when the other groups are done.")
+            OtherGroupsSection(tournament: t, round: round)
+            miniBracket(t)
+
+        case .forfeited(let round, let group):
+            message(icon: "wifi.slash", title: "You were disconnected",
+                    text: "You didn't get back within a minute, so this match went on without you.")
+            GroupCard(tournament: t, round: round, group: group, title: "Your group")
+            miniBracket(t)
+            Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
 
         case .advanced(let round):
             if let group = round.group(of: store.currentUserID ?? "") {
@@ -336,6 +355,85 @@ struct PlaySessionView: View {
 
 private extension BracketStatus {
     var isRemoved: Bool { if case .removed = self { true } else { false } }
+}
+
+// MARK: - Lost connection
+
+/// Above the match: an opponent (or this phone) lost connection, with the time left to come back.
+private struct ConnectionBanner: View {
+    let tournamentID: UUID
+
+    @Environment(TournamentStore.self) private var store
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            if let text = text(at: context.date) {
+                HStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(.btPrimary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text.title)
+                            .btFont(size: 15, weight: .semibold)
+                            .foregroundColor(.btInk)
+                        Text(text.detail)
+                            .btFont(size: 13)
+                            .monospacedDigit()
+                            .foregroundColor(.btMuted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.btTile))
+                .btReadableWidth()
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private func text(at now: Date) -> (title: String, detail: String)? {
+        guard let t = store.tournament(tournamentID), !t.isCancelled, let me = store.currentUserID,
+              let round = t.openRound, now >= round.startedAt, now < round.closesAt,
+              let group = round.group(of: me), !group.isBye,
+              !round.isForfeited(me), round.winnerByForfeit(of: group) == nil else { return nil }
+
+        if store.isOffline(at: now) {
+            return ("You're offline. Reconnecting…", "Get back within a minute, or you lose this match.")
+        }
+        let missing = group.playerIDs.filter { $0 != me }.compactMap { id in
+            store.reconnectDeadline(for: id, in: round, of: t, at: now).map { (id: id, deadline: $0) }
+        }
+        guard let first = missing.min(by: { $0.deadline < $1.deadline }) else { return nil }
+
+        let title = missing.count == 1 ? "Waiting for opponent to reconnect" : "Waiting for \(missing.count) opponents to reconnect"
+        let name = store.name(of: first.id)
+        if first.deadline > round.closesAt {      // the round's own clock runs out first
+            return (title, "\(name) lost connection · round closes in \(seconds(until: round.closesAt, now))")
+        }
+        let rivalsLeft = group.playerIDs.filter { $0 != me && !round.isForfeited($0) }.count
+        return (title, "\(name) has \(seconds(until: first.deadline, now)) to come back"
+                + (rivalsLeft == 1 ? ", or you win." : ", or they're out."))
+    }
+
+    private func seconds(until date: Date, _ now: Date) -> String {
+        clockText(max(0, Int(date.timeIntervalSince(now).rounded(.up))))
+    }
+}
+
+#Preview("Opponent disconnected") {
+    let store = TournamentStore.previewDisconnect()
+    PlaySessionView(tournamentID: store.tournaments.first?.id ?? UUID())
+        .environment(store)
+        .previewEnvironment()
+}
+
+#Preview("Won: opponent didn't reconnect") {
+    let store = TournamentStore.previewDisconnect(outOfTime: true)
+    PlaySessionView(tournamentID: store.tournaments.first?.id ?? UUID())
+        .environment(store)
+        .previewEnvironment()
 }
 
 // MARK: - Shared pieces

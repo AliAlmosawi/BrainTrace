@@ -13,6 +13,7 @@
 //    title, subject, level, source, questions: [{ text, options, correctIndex, explanation }],
 //    reason, note, submittedBy (uid), submitterName, createdAt,
 //    decidedBy, decidedAt, decisionNote,
+//    questionReviews (quizzes: the admin's decision on each question, in order: [{ approved, reason, comment }]),
 //    questionKey (reports: which question was reported, see QuestionPool)
 //
 
@@ -54,7 +55,47 @@ enum ReportReason: String, CaseIterable, Identifiable {
     }
 }
 
-/// One multiple-choice question inside a review item. Editable by the admin.
+/// An admin's decision on one question of a submitted quiz.
+struct QuestionVerdict: Hashable {
+    var isApproved: Bool
+    var reason: ReportReason? = nil
+    var comment = ""
+
+    /// Short enough to read at a glance on the author's question list.
+    static let commentLimit = 200
+
+    init(isApproved: Bool, reason: ReportReason? = nil, comment: String = "") {
+        self.isApproved = isApproved
+        self.reason = reason
+        self.comment = comment
+    }
+
+    init(data: [String: Any]) {
+        isApproved = data["approved"] as? Bool ?? true
+        reason = ReportReason(rawValue: data["reason"] as? String ?? "")
+        comment = data["comment"] as? String ?? ""
+    }
+
+    private var cleanComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// A rejection needs a reason, and "Something else" has to say what.
+    var isFinished: Bool { isApproved || (reason != nil && (reason != .other || !cleanComment.isEmpty)) }
+
+    var firestoreData: [String: Any] {
+        ["approved": isApproved, "reason": isApproved ? "" : reason?.rawValue ?? "",
+         "comment": isApproved ? "" : cleanComment]
+    }
+
+    /// What the author sees on the question, nil when it's fine.
+    var authorNote: String? {
+        guard !isApproved else { return nil }
+        let label = reason == .other ? nil : reason?.label
+        let parts = [label, cleanComment.isEmpty ? nil : cleanComment].compactMap { $0 }
+        return parts.isEmpty ? "This question needs changes" : parts.joined(separator: ": ")
+    }
+}
+
+/// One multiple-choice question inside a review item. Editable by the admin when it was reported.
 struct ReviewQuestion: Identifiable, Hashable {
     var id = UUID()
     var text: String
@@ -135,6 +176,8 @@ struct ReviewItem: Identifiable {
     let submitterName: String
     let createdAt: Date
     let decisionNote: String
+    /// Quizzes only: the decision on each question, in order (empty until an admin decided).
+    let verdicts: [QuestionVerdict]
     /// Reports only: the reported question's key in the game (nil on older reports).
     let questionKey: String?
     /// Reports only: the player's quiz the question came from (nil = a question of the game).
@@ -158,6 +201,7 @@ struct ReviewItem: Identifiable {
         // Server timestamps are nil in the first local snapshot; treat as "now".
         createdAt = (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
         decisionNote = data["decisionNote"] as? String ?? ""
+        verdicts = (data["questionReviews"] as? [[String: Any]] ?? []).map { QuestionVerdict(data: $0) }
         questionKey = data["questionKey"] as? String
         quizID = data["quizID"] as? String
     }

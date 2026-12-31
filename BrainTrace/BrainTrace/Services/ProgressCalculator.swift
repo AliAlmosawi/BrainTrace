@@ -217,8 +217,9 @@ enum ProgressCalculator {
                 id: record.id,
                 date: record.date,
                 subject: record.subject,
-                title: "\(dayLabel(for: record.date)) · \(record.subject.rawValue) \(record.mode.rawValue.lowercased())",
-                detail: "\(record.questionsCorrect)/\(record.questionsTotal) correct · Mastery \(masteryAfter) (\(sign)\(change))"
+                title: "\(dayLabel(for: record.date)) · \(record.subjectName) \(record.mode.rawValue.lowercased())",
+                detail: "\(record.questionsCorrect)/\(record.questionsTotal) correct"
+                    + (record.customSubject == nil ? " · Mastery \(masteryAfter) (\(sign)\(change))" : " · Unranked")
                     + (record.wentToTieBreaker ? " · Tie-breaker" : ""),
                 masteryBefore: masteryBefore,
                 masteryAfter: masteryAfter,

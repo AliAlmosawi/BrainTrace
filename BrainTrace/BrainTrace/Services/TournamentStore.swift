@@ -10,7 +10,8 @@
 //  Firestore, so all phones see the same tournaments, headcounts, lobbies and results.
 //    tournaments/{id}        = { json: <Tournament>, updatedAt, startsAt }   (admins create / edit / cancel;
 //                              players who joined move it on after the start, if no admin does)
-//    tournamentPlayers/{uid} = { json: <PlayerEntry>, updatedAt }  (each player writes only their own)
+//    tournamentPlayers/{uid} = { json: <PlayerEntry>, updatedAt, seenAt }  (each player writes only
+//                              their own; seenAt is renewed during a round, see "Lost connections")
 //  The last state is also kept on the phone, so the screen still works offline or
 //  before the Firestore rules are added.
 //
@@ -52,6 +53,8 @@ enum BracketStatus {
     case upcoming(TournamentRound, MatchGroup)     // drawn, round starts in a few seconds
     case playing(TournamentRound, MatchGroup)      // round open, you still have questions
     case waitingForGroup(TournamentRound, MatchGroup)   // you finished, others still playing
+    case wonByForfeit(TournamentRound, MatchGroup)      // everyone else in your group lost connection
+    case forfeited(TournamentRound, MatchGroup)         // you lost connection for too long
     case advanced(TournamentRound)                 // you won your group, next draw coming
     case eliminated(TournamentRound, place: Int)
     case finished(place: Int)                      // the tournament is over
@@ -115,6 +118,7 @@ final class TournamentStore {
         let isNewAccount = id != currentUserID
         currentUserID = id
         currentUserName = name
+        if isNewAccount { appliedJSON = nil }
         // The planned alerts belong to the account that was signed in before.
         if isNewAccount, isOnline { Task { await rescheduleStartAlerts() } }
         if id != nil { startListening() }
@@ -232,7 +236,8 @@ final class TournamentStore {
     func submit(_ response: QuestionResponse, for question: TournamentQuestion, in tournamentID: UUID, round: Int) {
         // Too late: the round has closed (1 second of grace for the answer handed in at the bell).
         guard let open = tournament(tournamentID)?.rounds.first(where: { $0.number == round }),
-              !open.isClosed, Date() <= open.closesAt.addingTimeInterval(1) else { return }
+              !open.isClosed, !open.isForfeited(currentUserID ?? ""),
+              Date() <= open.closesAt.addingTimeInterval(1) else { return }
         updateMyRound(tournamentID, round) { play in
             if play.responses[question.id] == nil { play.responses[question.id] = response }
         }
@@ -292,11 +297,12 @@ final class TournamentStore {
     }
 
     /// Best first: most points, then most correct, then fastest, then a fair coin flip
-    /// that is the same on every phone.
+    /// that is the same on every phone. Players who lost connection for good come last.
     func ranking(of group: MatchGroup, in round: TournamentRound, of tournament: Tournament) -> [String] {
         if let saved = group.ranking { return saved }
         let scores = Dictionary(uniqueKeysWithValues: group.playerIDs.map { ($0, score(of: $0, in: round, of: tournament)) })
         return group.playerIDs.sorted { a, b in
+            if round.isForfeited(a) != round.isForfeited(b) { return round.isForfeited(b) }
             let sa = scores[a] ?? RoundScore(), sb = scores[b] ?? RoundScore()
             if sa.points != sb.points { return sa.points > sb.points }
             if sa.correct != sb.correct { return sa.correct > sb.correct }
@@ -383,6 +389,8 @@ final class TournamentStore {
             return group.winnerID == me ? .advanced(round) : .eliminated(round, place: place)
         }
         if now < round.startedAt { return .upcoming(round, group) }
+        if round.isForfeited(me) { return .forfeited(round, group) }
+        if round.winnerByForfeit(of: group) == me { return .wonByForfeit(round, group) }
         return roundPlay(in: tournament.id, round: round.number).isFinished
             ? .waitingForGroup(round, group) : .playing(round, group)
     }
@@ -456,8 +464,11 @@ final class TournamentStore {
         }
         guard let round = t.openRound, now >= round.startedAt else { return false }
         if now >= round.closesAt.addingTimeInterval(lag) { return true }
-        let mustPlay = round.groups.filter { !$0.isBye }.flatMap(\.playerIDs)
-        let required = mustPlay.isEmpty ? round.playerIDs : mustPlay
+        let matches = round.groups.filter { !$0.isBye }
+        // Nobody waits for players who lost connection, or for a group that's already decided.
+        let required = matches.isEmpty ? round.playerIDs
+            : matches.filter { round.winnerByForfeit(of: $0) == nil }.flatMap(\.playerIDs)
+                .filter { !round.isForfeited($0) }
         let key = Self.key(t.id, round.number)
         guard required.allSatisfy({ score(of: $0, in: round, of: t).isFinished }) else {
             everyoneDoneSince[key] = nil
@@ -536,19 +547,152 @@ final class TournamentStore {
             let after = Self.json(tournaments[i])
             tournaments[i] = shown
             guard let after else { return }
-
-            _ = try await db.runTransaction { transaction, errorPointer in
-                do {
-                    let now = try transaction.getDocument(ref).data()?["json"] as? String
-                    guard now == before else { return nil }      // another phone was first
-                    transaction.updateData(["json": after, "updatedAt": FieldValue.serverTimestamp()], forDocument: ref)
-                } catch {
-                    errorPointer?.pointee = error as NSError
-                }
-                return nil
-            }
+            try await replace(ref, before: before, after: after, in: db)
         } catch {
             // Offline, or another phone is doing it: this phone tries again in a few seconds.
+        }
+    }
+
+    /// Saves a tournament only if it's still the way this phone read it.
+    private func replace(_ ref: DocumentReference, before: String, after: String, in db: Firestore) async throws {
+        _ = try await db.runTransaction { transaction, errorPointer in
+            do {
+                let now = try transaction.getDocument(ref).data()?["json"] as? String
+                guard now == before else { return nil }      // another phone was first
+                transaction.updateData(["json": after, "updatedAt": FieldValue.serverTimestamp()], forDocument: ref)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
+    }
+
+    // MARK: Lost connections
+    //
+    // While a round is open, every player's phone writes `seenAt` every few seconds. When a
+    // phone goes quiet, its opponents see "Waiting for opponent to reconnect" for one minute.
+    // Not back by then: the player is added to the round's `forfeits` and the others go on.
+
+    /// How often a phone says it's still here, and how long it can be quiet before it counts as gone.
+    private static let beatEvery: TimeInterval = 8
+    private static let quietLimit: TimeInterval = 20
+    /// The time a player gets to come back.
+    static let reconnectTime: TimeInterval = 60
+
+    /// When this phone last noticed a sign of life from each player. Uses this phone's own clock,
+    /// so phones with a wrong time can't throw anyone out.
+    @ObservationIgnored private var lastHeard: [String: Date] = [:]
+    @ObservationIgnored private var lastSeenAt: [String: Timestamp] = [:]
+    @ObservationIgnored private var lastBeat = Date.distantPast
+    /// Set while a sign of life from this phone hasn't reached the server yet.
+    @ObservationIgnored private var unconfirmedBeat: Date?
+
+    private func noteSeen(_ documents: [QueryDocumentSnapshot]) {
+        for document in documents where document.documentID != currentUserID {
+            let id = document.documentID
+            if let seen = document.data()["seenAt"] as? Timestamp {
+                if lastSeenAt[id] != seen {
+                    lastSeenAt[id] = seen
+                    lastHeard[id] = Date()
+                }
+            } else {        // an older version of the app: it can't be checked, so never thrown out
+                lastSeenAt[id] = nil
+                lastHeard[id] = nil
+            }
+        }
+    }
+
+    /// This phone hasn't reached the server for a while.
+    func isOffline(at now: Date) -> Bool {
+        unconfirmedBeat.map { now.timeIntervalSince($0) > 10 } ?? false
+    }
+
+    /// When a player who lost connection runs out of time; nil while they're connected.
+    func reconnectDeadline(for playerID: String, in round: TournamentRound, of tournament: Tournament,
+                           at now: Date) -> Date? {
+        guard !round.isClosed, now >= round.startedAt, now < round.closesAt, !round.isForfeited(playerID),
+              let group = round.group(of: playerID), !group.isBye, round.winnerByForfeit(of: group) == nil,
+              !roundPlay(for: playerID, in: tournament.id, round: round.number).isFinished,
+              let heard = lastHeard[playerID] else { return nil }
+        let quietSince = max(heard, round.startedAt)
+        guard now.timeIntervalSince(quietSince) >= Self.quietLimit else { return nil }
+        return quietSince.addingTimeInterval(Self.quietLimit + Self.reconnectTime)
+    }
+
+    /// Players whose minute is over, in groups where someone else is still there to win.
+    private func outOfTime(in t: Tournament, at now: Date) -> [String] {
+        guard !t.isCancelled, !t.isComplete, let round = t.openRound else { return [] }
+        return round.groups.flatMap { group -> [String] in
+            let gone = group.playerIDs.filter { id in
+                id != currentUserID && (reconnectDeadline(for: id, in: round, of: t, at: now).map { $0 <= now } ?? false)
+            }
+            let someoneThere = group.playerIDs.contains { id in
+                guard !gone.contains(id), !round.isForfeited(id) else { return false }
+                return id == currentUserID
+                    || roundPlay(for: id, in: t.id, round: round.number).isFinished
+                    || (lastHeard[id].map { now.timeIntervalSince($0) < Self.quietLimit } ?? false)
+            }
+            return someoneThere ? gone : []
+        }
+    }
+
+    /// Run every second while the app is open: says "I'm here" during a round, and ends the
+    /// match of an opponent who didn't come back.
+    func checkConnections(isAdmin: Bool, now: Date = Date()) {
+        guard db != nil else { return }
+        sendBeat(now)
+        for t in tournaments where isAdmin || canHelpRun(t) {
+            guard !advancing.contains(t.id), now >= nextTry[t.id] ?? .distantPast,
+                  !outOfTime(in: t, at: now).isEmpty else { continue }
+            advancing.insert(t.id)
+            nextTry[t.id] = now.addingTimeInterval(5)
+            Task {
+                await recordForfeits(t.id, isAdmin: isAdmin)
+                advancing.remove(t.id)
+            }
+        }
+    }
+
+    private func sendBeat(_ now: Date) {
+        guard let db, let me = currentUserID, me == Auth.auth().currentUser?.uid,
+              unconfirmedBeat == nil, now.timeIntervalSince(lastBeat) >= Self.beatEvery,
+              tournaments.contains(where: { t in
+                  guard !t.isCancelled, let round = t.openRound else { return false }
+                  return now >= round.startedAt && now < round.closesAt
+                      && round.playerIDs.contains(me) && !round.isForfeited(me)
+              }) else { return }
+        lastBeat = now
+        unconfirmedBeat = now
+        db.collection("tournamentPlayers").document(me)
+            .updateData(["seenAt": FieldValue.serverTimestamp()]) { [weak self] _ in
+                MainActor.assumeIsolated { self?.unconfirmedBeat = nil }
+            }
+    }
+
+    /// Checked again with the newest data from the server first, so a player who just came
+    /// back (or whose silence was this phone's own bad connection) isn't thrown out.
+    private func recordForfeits(_ id: UUID, isAdmin: Bool) async {
+        guard let db else { return }
+        let ref = db.collection("tournaments").document(id.uuidString)
+        do {
+            applyPlayers(try await db.collection("tournamentPlayers").getDocuments(source: .server).documents)
+            guard let before = try await ref.getDocument(source: .server).data()?["json"] as? String,
+                  var latest = Self.decode(Tournament.self, from: before),
+                  isAdmin || canHelpRun(latest), let i = index(of: id) else { return }
+            let gone = outOfTime(in: latest, at: Date())
+            guard !gone.isEmpty, let r = latest.rounds.indices.last else { return }
+            latest.rounds[r].forfeits = (latest.rounds[r].forfeits ?? []) + gone
+
+            // Worked out on this phone's copy, then put back: the server decides.
+            let shown = tournaments[i]
+            tournaments[i] = latest
+            if isDue(latest, now: Date(), lag: 0) { closeRound(latest, saving: false) }
+            let after = Self.json(tournaments[i])
+            tournaments[i] = shown
+            guard let after else { return }
+            try await replace(ref, before: before, after: after, in: db)
+        } catch {
+            // Offline: tried again in a few seconds.
         }
     }
 
@@ -591,6 +735,18 @@ final class TournamentStore {
             store.players[id]?.rounds[key(t.id, round.number)] = play
         }
         store.closeRound(started)
+        return store
+    }
+
+    /// Previews: the semi-final is under way and your opponent lost connection 35 seconds ago.
+    static func previewDisconnect(outOfTime: Bool = false) -> TournamentStore {
+        let store = previewBracket()
+        guard let i = store.tournaments.indices.first, let r = store.tournaments[i].rounds.indices.last,
+              let rival = store.tournaments[i].rounds[r].group(of: "preview-me")?.playerIDs.first(where: { $0 != "preview-me" })
+        else { return store }
+        store.tournaments[i].rounds[r].startedAt = Date().addingTimeInterval(-40)
+        store.lastHeard[rival] = Date().addingTimeInterval(-35)
+        if outOfTime { store.tournaments[i].rounds[r].forfeits = [rival] }
         return store
     }
     #endif
@@ -931,7 +1087,8 @@ final class TournamentStore {
         guard let db, let id = currentUserID, id == Auth.auth().currentUser?.uid,
               let entry = players[id], let json = Self.json(entry) else { return }
         db.collection("tournamentPlayers").document(id)
-            .setData(["json": json, "updatedAt": FieldValue.serverTimestamp()]) { [weak self] error in
+            .setData(["json": json, "updatedAt": FieldValue.serverTimestamp(),
+                      "seenAt": FieldValue.serverTimestamp()]) { [weak self] error in
                 MainActor.assumeIsolated { self?.report(error) }
             }
     }
@@ -995,8 +1152,16 @@ final class TournamentStore {
         }
     }
 
+    /// What `applyPlayers` last took in, so a sign of life alone doesn't redraw every screen.
+    @ObservationIgnored private var appliedJSON: [String: String]?
+
     /// Takes in every player's joins and answers.
     private func applyPlayers(_ documents: [QueryDocumentSnapshot]) {
+        noteSeen(documents)
+        let json = Dictionary(documents.map { ($0.documentID, $0.data()["json"] as? String ?? "") },
+                              uniquingKeysWith: { first, _ in first })
+        guard json != appliedJSON else { return }
+        appliedJSON = json
         var remote: [String: PlayerEntry] = [:]
         for document in documents {
             if let json = document.data()["json"] as? String,

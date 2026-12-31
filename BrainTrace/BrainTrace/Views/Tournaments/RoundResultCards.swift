@@ -45,7 +45,9 @@ struct WaitingForGroupCard: View {
     var body: some View {
         let me = store.currentUserID ?? ""
         let mine = store.score(of: me, in: round, of: tournament)
-        let stillPlaying = group.playerIDs.filter { $0 != me && !store.score(of: $0, in: round, of: tournament).isFinished }
+        let stillPlaying = group.playerIDs.filter {
+            $0 != me && !round.isForfeited($0) && !store.score(of: $0, in: round, of: tournament).isFinished
+        }
 
         VStack(alignment: .leading, spacing: 10) {
             BadgePill(text: "ROUND DONE", style: .mint)
@@ -97,7 +99,8 @@ struct OtherGroupsSection: View {
                         .foregroundColor(.btInk)
                     Spacer()
                     let done = round.groups.filter { g in
-                        g.isBye || g.playerIDs.allSatisfy { store.score(of: $0, in: round, of: tournament).isFinished }
+                        g.isBye || round.winnerByForfeit(of: g) != nil
+                            || g.playerIDs.allSatisfy { round.isForfeited($0) || store.score(of: $0, in: round, of: tournament).isFinished }
                     }.count
                     Text("\(done) of \(round.groups.count) groups done")
                         .btFont(size: 11, weight: .medium)
@@ -151,7 +154,8 @@ struct GroupWinCard: View {
                 ScoreVersus(leftName: "You", left: margin.you,
                             rightName: store.name(of: rival), right: margin.other,
                             leftWins: true)
-                Text(margin.difference > 0
+                Text(round.isForfeited(rival) ? "\(store.name(of: rival)) didn't reconnect in time, so you win"
+                     : margin.difference > 0
                      ? "You beat \(store.name(of: rival)) by \(margin.difference) points"
                      : "You beat \(store.name(of: rival)). \(margin.tieBreakText)")
                     .btFont(size: 14, weight: .semibold)
@@ -197,9 +201,10 @@ struct KnockoutCard: View {
     var body: some View {
         let margin = RoundMargin(store: store, tournament: tournament, round: round, group: group)
         let winnerName = margin.otherID.map { store.name(of: $0) } ?? "The winner"
+        let lostConnection = round.isForfeited(store.currentUserID ?? "")
 
         VStack(spacing: 14) {
-            Image(systemName: "flag.slash.fill")
+            Image(systemName: lostConnection ? "wifi.slash" : "flag.slash.fill")
                 .font(.system(size: 40))
                 .foregroundStyle(Color.btDanger)
 
@@ -211,11 +216,14 @@ struct KnockoutCard: View {
                 .foregroundColor(.btMuted)
 
             VStack(spacing: 2) {
-                Text(margin.difference > 0 ? "−\(margin.difference)" : "Tie")
-                    .font(.system(size: 44, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundColor(.btDanger)
-                Text(margin.difference > 0
+                if !lostConnection {
+                    Text(margin.difference > 0 ? "−\(margin.difference)" : "Tie")
+                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(.btDanger)
+                }
+                Text(lostConnection ? "You were disconnected for over a minute, so \(winnerName) went through"
+                     : margin.difference > 0
                      ? "You lost to \(winnerName) by \(margin.difference) points"
                      : "You lost to \(winnerName). \(margin.tieBreakText)")
                     .btFont(size: 14, weight: .semibold)
@@ -226,7 +234,7 @@ struct KnockoutCard: View {
             ScoreVersus(leftName: "You", left: margin.you, rightName: winnerName, right: margin.other,
                         leftWins: false, onDark: false)
 
-            if margin.difference > 0 && margin.difference <= 50 {
+            if !lostConnection && margin.difference > 0 && margin.difference <= 50 {
                 Text("So close! One faster answer could have turned it around.")
                     .btFont(size: 12)
                     .foregroundColor(.btTealText)
