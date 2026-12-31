@@ -11,6 +11,7 @@ import Foundation
 import Observation
 import FirebaseCore
 import FirebaseFirestore
+import CryptoKit
 
 enum RoomError: LocalizedError {
     case notSignedIn, notFound, alreadyStarted, full, closed, codeExpired, noQuestions, couldNotCreate
@@ -359,6 +360,99 @@ final class RoomSession {
             errorMessage = nil
         } catch {
             errorMessage = RoomError(error).localizedDescription
+        }
+    }
+}
+
+// MARK: - Results that arrive after you left (Feature 5)
+
+/// You can leave a match (or close the app) while others are still playing. This phone remembers
+/// the room, and once everyone has finished it saves your match with the right result.
+@MainActor
+enum RoomSettler {
+    /// The room on screen right now. It saves its own result.
+    static var openRoom: String?
+    private static var isRunning = false
+
+    // Room code → the id its match has (or will get) in your history.
+    private static func key(_ userID: String) -> String { "braintrace.room.pending.\(userID)" }
+    private static func pending(_ userID: String) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key(userID)) as? [String: String] ?? [:]
+    }
+
+    /// The id a room's match gets in your history. Always the same for one room and player,
+    /// so opening the room again (on any phone) can't save the match twice.
+    static func recordID(_ code: String, userID: String) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("\(code)|\(userID)".utf8)).prefix(16))
+        bytes[6] = bytes[6] & 0x0F | 0x50      // marks it as a name-based UUID
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        return NSUUID(uuidBytes: bytes) as UUID
+    }
+
+    static func add(_ code: String, userID: String) {
+        var rooms = pending(userID)
+        guard rooms[code] == nil else { return }
+        rooms[code] = recordID(code, userID: userID).uuidString
+        UserDefaults.standard.set(rooms, forKey: key(userID))
+    }
+
+    static func remove(_ code: String, userID: String) {
+        var rooms = pending(userID)
+        rooms[code] = nil
+        UserDefaults.standard.set(rooms, forKey: key(userID))
+    }
+
+    static func matchID(_ code: String, userID: String) -> UUID? {
+        pending(userID)[code].flatMap(UUID.init(uuidString:))
+    }
+
+    /// true while others are still playing the match, so its winner isn't known yet.
+    static func isWaiting(for match: UUID, userID: String) -> Bool {
+        pending(userID).values.contains(match.uuidString)
+    }
+
+    /// Everyone has finished: corrects the saved match, or saves it if the app was closed before.
+    static func apply(_ room: QuizRoom, userID: String) {
+        guard room.everyoneFinished, let id = matchID(room.code, userID: userID),
+              PlayerStore.shared.userID == userID else { return }
+        if let mine = room.standings.first(where: { $0.id == userID }), mine.player.hasAnswered {
+            let won = !room.isUnranked && room.players.count > 1 && mine.score > 0 && mine.rank == 1
+            let shared = won && room.standings.filter { $0.rank == 1 }.count > 1
+            PlayerStore.shared.settleRoom(MatchRecord(id: id,
+                                                      date: room.startedAt ?? Date(),
+                                                      subject: room.subject,
+                                                      mode: .room,
+                                                      difficultyLevel: room.difficultyLevel,
+                                                      questionsCorrect: mine.correct,
+                                                      questionsTotal: room.questions.count,
+                                                      won: won,
+                                                      sharedFirst: shared ? true : nil,
+                                                      unranked: room.isUnranked ? true : nil))
+        }
+        remove(room.code, userID: userID)
+    }
+
+    /// Checks the remembered rooms until each one is over. Runs once at a time.
+    static func settle(userID: String) {
+        guard !isRunning, !pending(userID).isEmpty else { return }
+        isRunning = true
+        Task {
+            defer { isRunning = false }
+            while PlayerStore.shared.userID == userID {
+                for code in pending(userID).keys where code != openRoom {
+                    guard let document = try? await Firestore.firestore().collection("rooms")
+                        .document(code).getDocument(source: .server) else { continue }   // offline: later
+                    // Opened again while loading: that screen takes over.
+                    guard code != openRoom else { continue }
+                    if let data = document.data(), let room = QuizRoom(code: code, data: data) {
+                        apply(room, userID: userID)
+                    } else {
+                        remove(code, userID: userID)
+                    }
+                }
+                if pending(userID).keys.allSatisfy({ $0 == openRoom }) { return }
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
     }
 }

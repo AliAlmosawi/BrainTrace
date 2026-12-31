@@ -42,6 +42,10 @@ struct TieBreakerRoomLink {
     let sendVote: (Vote) async -> Void
     /// Sends all of your answers so far, one per round.
     let sendAnswers: ([RoundAnswer]) async -> Void
+    /// The id this match gets in the player's history, the same every time the room is opened.
+    let matchID: UUID
+    /// Called once the match is saved, with the winner (nil = shared first place).
+    let onSaved: (TieBreakerSide?) -> Void
 }
 
 /// One sudden-death question.

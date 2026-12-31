@@ -18,6 +18,10 @@ struct EditShowcaseView: View {
         NavigationStack {
             List {
                 Section {
+                    if viewModel.unlockedAchievements.isEmpty {
+                        Text("None yet. Here's what you can earn.")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(viewModel.unlockedAchievements) { achievement in
                         Button {
                             viewModel.togglePin(achievement)
@@ -41,7 +45,7 @@ struct EditShowcaseView: View {
                 .listRowBackground(Color.btSurface)
             }
             .btListStyle()
-            .navigationTitle("Edit showcase")
+            .navigationTitle("All badges")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

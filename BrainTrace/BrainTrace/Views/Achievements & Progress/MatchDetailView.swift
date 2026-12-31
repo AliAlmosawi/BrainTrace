@@ -34,7 +34,14 @@ struct MatchDetailView: View {
             switch record.mode {
             case .botPractice: return "Practice round"
             case .tournament:  return record.won ? "Won the tournament" : "Tournament finished"
-            case .room:        return record.won ? "Won" : "Lost"
+            case .room:
+                // Your own quiz has no winner, and the others may still be playing.
+                if record.unranked == true { return "Unranked match" }
+                if record.won { return "Won" }
+                if let id = PlayerStore.shared.userID, RoomSettler.isWaiting(for: record.id, userID: id) {
+                    return "Others are still playing"
+                }
+                return "Lost"
             }
         }
     }
@@ -73,7 +80,7 @@ struct MatchDetailView: View {
                     Divider()
                     detailRow("XP earned", value: "+\(ProgressCalculator.experience(for: record))", change: nil)
                     Divider()
-                    detailRow("High-tier solve", value: record.isHighTierSolve ? "Yes" : "No", change: nil)
+                    detailRow("70% right on Hard or Expert", value: record.isHighTierSolve ? "Yes" : "No", change: nil)
                     if record.wentToTieBreaker {
                         Divider()
                         detailRow("Tie-breaker", value: record.tieBreakerWon == true ? "Won" : "Lost", change: nil)
@@ -81,7 +88,9 @@ struct MatchDetailView: View {
                 }
                 .background(AchievementTheme.card, in: RoundedRectangle(cornerRadius: 20))
 
-                Text("Mastery combines difficulty-weighted accuracy (70%) with consistency (30%).")
+                Text(record.unranked == true
+                     ? "Player-made quizzes only count towards your streak, because the author knows the answers."
+                     : "Mastery combines difficulty-weighted accuracy (70%) with consistency (30%). It builds up over your first matches, and harder questions take it further.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

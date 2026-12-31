@@ -53,9 +53,10 @@ enum ProgressCalculator {
         records.reduce(0) { $0 + experience(for: $1) }
     }
 
-    /// XP earned by one match.
+    /// XP earned by one match. None from a player-made quiz: the author knows the answers.
     static func experience(for record: MatchRecord) -> Int {
-        record.questionsCorrect * record.difficultyLevel * 10 + (record.won ? 25 : 0)
+        guard record.unranked != true else { return 0 }
+        return record.questionsCorrect * record.difficultyLevel * 10 + (record.won ? 25 : 0)
     }
 
     /// Every 300 XP is one level, starting at level 1.
@@ -73,7 +74,8 @@ enum ProgressCalculator {
     }
 
     /// Share of all questions answered correctly, 0.0 – 1.0.
-    static func overallAccuracy(of records: [MatchRecord]) -> Double {
+    static func overallAccuracy(of allRecords: [MatchRecord]) -> Double {
+        let records = allRecords.filter { $0.unranked != true }
         let total = records.reduce(0) { $0 + $1.questionsTotal }
         let correct = records.reduce(0) { $0 + $1.questionsCorrect }
         return total > 0 ? Double(correct) / Double(total) : 0
@@ -129,16 +131,22 @@ enum ProgressCalculator {
 
     /// Mastery 0 – 100 for one subject:
     /// 70% difficulty-weighted accuracy + 30% consistency (matches played, full at 8).
+    /// Accuracy counts in full from the 4th match, so one good match isn't mastery yet, and a
+    /// right answer is worth more on harder questions (Easy 70%, Medium 80%, Hard 90%, Expert 100%),
+    /// so Easy alone can't reach 100. Player-made quizzes don't count.
     static func mastery(of subject: QuizSubject, in records: [MatchRecord]) -> Int {
-        let subjectRecords = records.filter { $0.subject == subject }
+        let subjectRecords = records.filter { $0.subject == subject && $0.unranked != true }
         guard !subjectRecords.isEmpty else { return 0 }
 
-        let weightedCorrect = subjectRecords.reduce(0) { $0 + $1.questionsCorrect * $1.difficultyLevel }
+        let weightedCorrect = subjectRecords.reduce(0.0) {
+            $0 + Double($1.questionsCorrect * $1.difficultyLevel) * (0.6 + 0.1 * Double($1.difficultyLevel))
+        }
         let weightedTotal = subjectRecords.reduce(0) { $0 + $1.questionsTotal * $1.difficultyLevel }
-        let accuracy = weightedTotal > 0 ? Double(weightedCorrect) / Double(weightedTotal) : 0
+        let accuracy = weightedTotal > 0 ? weightedCorrect / Double(weightedTotal) : 0
+        let buildUp = min(Double(subjectRecords.count) / 4.0, 1.0)
         let consistency = min(Double(subjectRecords.count) / 8.0, 1.0)
 
-        return Int(((0.7 * accuracy + 0.3 * consistency) * 100).rounded())
+        return Int(((0.7 * accuracy * buildUp + 0.3 * consistency) * 100).rounded())
     }
 
     static func masteryScores(in records: [MatchRecord]) -> [QuizSubject: Int] {
@@ -147,6 +155,26 @@ enum ProgressCalculator {
             scores[subject] = mastery(of: subject, in: records)
         }
         return scores
+    }
+
+    /// The best mastery ever reached, so a badge earned with it is never taken away.
+    static func bestMastery(of subject: QuizSubject, in records: [MatchRecord]) -> Int {
+        var soFar: [MatchRecord] = []
+        return records.filter { $0.subject == subject }.sorted { $0.date < $1.date }.reduce(0) { best, record in
+            soFar.append(record)
+            return max(best, mastery(of: subject, in: soFar))
+        }
+    }
+
+    /// What changed since `start`, e.g. "Logic +12 · Tech -3". nil when nothing did.
+    static func masteryChanges(in records: [MatchRecord], since start: Date?) -> String? {
+        guard let start else { return nil }
+        let before = records.filter { $0.date < start }
+        let changes = QuizSubject.allCases.compactMap { subject -> String? in
+            let change = mastery(of: subject, in: records) - mastery(of: subject, in: before)
+            return change == 0 ? nil : "\(subject.rawValue) \(change > 0 ? "+" : "")\(change)"
+        }
+        return changes.isEmpty ? nil : changes.joined(separator: " · ")
     }
 
     /// The subject whose mastery rose most during the period, e.g. (Logic, 12).
@@ -210,7 +238,9 @@ enum ProgressCalculator {
     // MARK: - Achievements
 
     /// Every achievement with its progress worked out from the match history.
-    static func achievements(from records: [MatchRecord]) -> [Achievement] {
+    /// Matches on player-made quizzes only count towards the daily streak.
+    static func achievements(from allRecords: [MatchRecord]) -> [Achievement] {
+        let records = allRecords.filter { $0.unranked != true }
         let wins = records.filter { $0.won }.count
         let perfectMatches = records.filter { $0.isPerfect }.count
         let logicHighTier = records.filter { $0.subject == .logic && $0.isHighTierSolve }.count
@@ -220,11 +250,11 @@ enum ProgressCalculator {
 
         return [
             Achievement(id: "logic-vanguard", title: "Logic Vanguard",
-                        detail: "5 high-tier reasoning solves", iconName: "brain.head.profile",
+                        detail: "Get 70% right in 5 Hard or Expert Logic matches", iconName: "brain.head.profile",
                         target: 5, progress: logicHighTier),
             Achievement(id: "seven-day-explorer", title: "7-day Explorer",
                         detail: "A full week of showing up", iconName: "flame",
-                        target: 7, progress: longestStreak(in: records)),
+                        target: 7, progress: longestStreak(in: allRecords)),
             Achievement(id: "first-victory", title: "First Victory",
                         detail: "Win your first match", iconName: "trophy",
                         target: 1, progress: wins),
@@ -235,14 +265,14 @@ enum ProgressCalculator {
                         detail: "Play all four subjects", iconName: "circle.grid.2x2",
                         target: QuizSubject.allCases.count, progress: subjectsPlayed),
             Achievement(id: "tournament-regular", title: "Tournament Regular",
-                        detail: "Play 5 tournament matches", iconName: "flag.checkered",
+                        detail: "Play in 5 tournaments", iconName: "flag.checkered",
                         target: 5, progress: tournamentMatches),
             Achievement(id: "clutch-finisher", title: "Clutch Finisher",
                         detail: "Win a tie-breaker", iconName: "bolt.shield",
                         target: 1, progress: tieBreakerWins),
             Achievement(id: "history-buff", title: "History Buff",
                         detail: "Reach 60 mastery in History", iconName: "books.vertical",
-                        target: 60, progress: mastery(of: .history, in: records)),
+                        target: 60, progress: bestMastery(of: .history, in: records)),
             Achievement(id: "marathon-mind", title: "Marathon Mind",
                         detail: "Play 50 matches", iconName: "figure.run",
                         target: 50, progress: records.count),

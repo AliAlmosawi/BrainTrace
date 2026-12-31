@@ -15,6 +15,7 @@ enum TournamentNotifier {
     static let hasPopUpKey = "tournamentHasPopUp"
 
     private static func startID(_ id: UUID) -> String { "\(idPrefix)\(id.uuidString).start" }
+    private static func soonID(_ id: UUID) -> String { "\(idPrefix)\(id.uuidString).soon" }
     private static func changeID(_ id: UUID) -> String { "\(idPrefix)\(id.uuidString).change" }
 
     /// Asked the first time the player joins a tournament.
@@ -37,7 +38,7 @@ enum TournamentNotifier {
             } else if t.hasStarted, !before.hasStarted {
                 // Same id as the start-time alert, so the player doesn't get two.
                 post(startID(t.id), title: "\(t.title) has started",
-                     body: "Round 1 is ready. Open BrainTrace to play.")
+                     body: "Round 1 is ready. Open Brain Trace to play.")
             } else if !t.isCancelled, !t.hasStarted,
                       before.startsAt != t.startsAt || before.durationMinutes != t.durationMinutes {
                 post(changeID(t.id), title: "Schedule changed",
@@ -46,27 +47,40 @@ enum TournamentNotifier {
         }
     }
 
-    /// Keeps one "starting now" alert per joined tournament, at its start time.
+    /// Keeps two alerts per joined tournament: when the lobby opens (5 minutes before) and at the start.
     /// These fire even when the app is closed.
     static func scheduleStarts(for tournaments: [Tournament], isJoined: (Tournament) -> Bool, me: String?) async {
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
         let pending = await center.pendingNotificationRequests()
-            .map(\.identifier).filter { $0.hasPrefix(idPrefix) && $0.hasSuffix(".start") }
+            .map(\.identifier).filter { $0.hasPrefix(idPrefix) && ($0.hasSuffix(".start") || $0.hasSuffix(".soon")) }
         center.removePendingNotificationRequests(withIdentifiers: pending)
 
         guard status == .authorized || status == .provisional else { return }
         let now = Date()
         for t in tournaments where isJoined(t) && !t.isCancelled && !t.hasStarted
             && t.startsAt > now && !t.removedPlayerIDs.contains(me ?? "") {
+            if t.lobbyOpensAt > now {
+                let soon = UNMutableNotificationContent()
+                soon.title = "\(t.title) starts in 5 minutes"
+                soon.body = "The lobby is open. Open Brain Trace to get ready."
+                soon.sound = .default
+                try? await center.add(UNNotificationRequest(identifier: soonID(t.id), content: soon,
+                                                            trigger: trigger(at: t.lobbyOpensAt)))
+            }
             let content = UNMutableNotificationContent()
-            content.title = "\(t.title) is starting"
-            content.body = "Your tournament starts now. Open BrainTrace to play."
+            // Planned in advance, so it can't promise the start: it still needs 2 players.
+            content.title = "It's time for \(t.title)"
+            content.body = "Open Brain Trace to see if it's starting."
             content.sound = .default
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: t.startsAt)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: startID(t.id), content: content, trigger: trigger))
+            try? await center.add(UNNotificationRequest(identifier: startID(t.id), content: content,
+                                                        trigger: trigger(at: t.startsAt)))
         }
+    }
+
+    private static func trigger(at date: Date) -> UNCalendarNotificationTrigger {
+        let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
     }
 
     /// Shows a notification right away.

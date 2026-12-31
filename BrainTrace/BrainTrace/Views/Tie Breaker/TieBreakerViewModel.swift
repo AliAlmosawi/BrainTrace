@@ -159,6 +159,26 @@ final class TieBreakerViewModel: ObservableObject {
         }
     }
 
+    /// Room only: you opened the room again after closing the app during this tie-breaker.
+    /// It can't be played a second time, so your earlier choice decides.
+    func resume(previousVote: TieBreakerRoomLink.Vote, opponentVote: TieBreakerRoomLink.Vote?) {
+        guard phase == .offer else { return }
+        self.opponentVote = opponentVote
+        myVote = previousVote
+        switch (previousVote, opponentVote) {
+        case (.accept, .left):
+            finish(winner: .player, decidedBy: "\(match.opponentName) left the tie-breaker.")
+        case (.left, _), (.accept, .accept):      // the rounds had started without you
+            if previousVote != .left, let room {
+                myVote = .left
+                Task { await room.sendVote(.left) }
+            }
+            finish(winner: .opponent, decidedBy: "You left the tie-breaker.")
+        default:
+            keepTie()
+        }
+    }
+
     // MARK: - 02 · Sudden death
 
     func lockInAnswer() {
@@ -254,7 +274,8 @@ final class TieBreakerViewModel: ObservableObject {
         guard let question = currentQuestion else { return }
         GameEffects.answer(correct: player.isCorrect(for: question))   // A6
         let verdict = TieBreakerRules.judge(question: question, player: player,
-                                            opponent: opponent, opponentName: match.opponentName)
+                                            opponent: opponent, opponentName: match.opponentName,
+                                            isLastRound: rounds.count + 1 >= maxRounds)
 
         rounds.append(CompletedRound(number: roundNumber, question: question,
                                      player: player, opponent: opponent,
@@ -378,7 +399,12 @@ final class TieBreakerViewModel: ObservableObject {
     private func finish(winner: TieBreakerSide?, decidedBy: String) {
         guard outcome == nil else { return }
         outcome = TieBreakerOutcome(winner: winner, decidedBy: decidedBy, rounds: rounds)
-        recordMatch(won: winner == .player, tieBreakerWon: winner == .player)
+        if let winner {
+            recordMatch(won: winner == .player, tieBreakerWon: winner == .player)
+        } else {
+            // Still level after every round: the shared first place stands, as if the tie was kept.
+            recordMatch(won: true, tieBreakerWon: nil, sharedFirst: true)
+        }
         if winner == .player { GameEffects.celebrate() }   // A6
         phase = .finished
     }
@@ -391,7 +417,7 @@ final class TieBreakerViewModel: ObservableObject {
         let before = Set(ProgressCalculator.achievements(from: store.matches)
             .filter { $0.isUnlocked }.map { $0.id })
 
-        store.record(MatchRecord(id: UUID(),
+        store.record(MatchRecord(id: room?.matchID ?? UUID(),
                               date: Date(),
                               subject: match.subject,
                               mode: match.mode,
@@ -405,6 +431,8 @@ final class TieBreakerViewModel: ObservableObject {
 
         newlyUnlocked = ProgressCalculator.achievements(from: store.matches)
             .filter { $0.isUnlocked && !before.contains($0.id) }
+
+        room?.onSaved(tieBreakerWon.map { $0 ? .player : .opponent })
     }
 
     func addToShowcase(_ achievement: Achievement) {

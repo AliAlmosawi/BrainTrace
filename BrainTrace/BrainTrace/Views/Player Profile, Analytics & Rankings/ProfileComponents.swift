@@ -59,7 +59,8 @@ struct LeaderboardRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(ranked.rank)")
+            Text(ranked.entry.points > 0 ? "\(ranked.rank)" : "–")
+                .accessibilityLabel(ranked.entry.points > 0 ? "Place \(ranked.rank)" : "Not ranked yet")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.btTextMuted)
                 .frame(width: 20)

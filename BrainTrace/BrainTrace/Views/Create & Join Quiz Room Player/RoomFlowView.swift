@@ -58,6 +58,8 @@ private struct RoomFlow: View {
     @State private var tieBreaker: TieBreakerViewModel?
     @State private var tieBreakerRivalID: String?
     @State private var showTieBreaker = false
+    /// Who won the tie-breaker, once it's saved (nil = not played, or first place is shared).
+    @State private var tieWinner: TieBreakerSide?
 
     // Progress earned (Feature 5): your totals just before this match was saved.
     @State private var progressBefore: (matches: Int, experience: Int)?
@@ -88,17 +90,32 @@ private struct RoomFlow: View {
                     }
                 }
         }
-        .task { session.startListening() }
+        .task {
+            RoomSettler.openRoom = session.code
+            session.startListening()
+        }
+        // Remembered as soon as you finish, so the match counts even if you close the app now.
+        .onChange(of: session.me?.finished ?? false, initial: true) {
+            guard session.me?.finished == true, !hasRecorded,
+                  !SavedRooms.contains(session.code, userID: session.userID) else { return }
+            RoomSettler.add(session.code, userID: session.userID)
+        }
         .announcesNewBadges()      // Feature 10: badges unlocked by this match (tie-breakers show their own)
         .onDisappear {
             tieBreaker?.leaveIfUnfinished()
             session.stopListening()
+            if RoomSettler.openRoom == session.code { RoomSettler.openRoom = nil }
+            RoomSettler.settle(userID: session.userID)
         }
         .onChange(of: resultsAreFinal, initial: true) {
             if resultsAreFinal { recordResult() }
         }
         // Finished rooms are closed by the host (they would otherwise stay "playing" forever).
         .onChange(of: timeouts >= 0 && (session.room?.everyoneFinished ?? false), initial: true) {
+            // You didn't wait for the others: now the real winner is known.
+            if hasRecorded, let room = session.room, room.everyoneFinished {
+                RoomSettler.apply(room, userID: session.userID)
+            }
             Task { await session.closeAfterMatch() }
         }
         // A lobby nobody started in time closes.
@@ -216,13 +233,18 @@ private struct RoomFlow: View {
                     RoomResultsView(room: room, userID: session.userID,
                                     isFinal: resultsAreFinal,
                                     tieBreaker: tieBreaker,
+                                    tieWinner: tieWinner,
                                     onOpenTieBreaker: { showTieBreaker = true },
                                     progress: progressEarned,
                                     rematch: rematchOffer,
                                     isMovingOn: isMovingOn,
                                     rematchError: rematchError,
                                     onPlayAgain: playAgain,
-                                    onStopWaiting: { stopWaiting = true },
+                                    onStopWaiting: {
+                                        stopWaiting = true
+                                        // As when leaving: a later tie is shared, nobody waits for you.
+                                        Task { [session] in await session.sendTieBreakerVote(.keep) }
+                                    },
                                     onDone: leaveRoom)
                 } else {
                     RoomMatchView(session: session, room: room, me: me, onExit: { dismiss() })
@@ -251,11 +273,24 @@ private struct RoomFlow: View {
               let mine = room.standings.first(where: { $0.id == session.userID }) else { return }
         hasRecorded = true
         // Saved on an earlier visit (you left early, then reopened the room with its code).
-        guard !SavedRooms.contains(room.code, userID: session.userID) else { return }
+        let recordID = RoomSettler.recordID(room.code, userID: session.userID)
+        guard !SavedRooms.contains(room.code, userID: session.userID),
+              !PlayerStore.shared.matches.contains(where: { $0.id == recordID }) else {
+            // The history knows how a tie-breaker ended.
+            tieWinner = PlayerStore.shared.matches.first { $0.id == recordID }?
+                .tieBreakerWon.map { $0 ? .player : .opponent }
+            return
+        }
+        // Nothing answered: you didn't really play, so it's not a match in your history.
+        guard mine.player.hasAnswered else {
+            RoomSettler.remove(room.code, userID: session.userID)
+            return
+        }
         progressBefore = (PlayerStore.shared.matches.count, PlayerStore.shared.experience)
 
         // Two players tied for first: the tie-breaker decides and saves the match.
         if !isLeaving, let rival = room.tiedRival(for: session.userID) {
+            RoomSettler.remove(room.code, userID: session.userID)
             startTieBreaker(room: room, mine: mine, rival: rival)
             return
         }
@@ -263,7 +298,7 @@ private struct RoomFlow: View {
         let won = !room.isUnranked && room.players.count > 1 && mine.score > 0 && mine.rank == 1
             && !room.canBeOvertaken(score: mine.score, by: session.userID)
         let shared = won && room.standings.filter { $0.rank == 1 }.count > 1
-        PlayerStore.shared.record(MatchRecord(id: UUID(),
+        PlayerStore.shared.record(MatchRecord(id: recordID,
                                               date: Date(),
                                               subject: room.subject,
                                               mode: .room,
@@ -282,7 +317,12 @@ private struct RoomFlow: View {
             code: room.code,
             playerWinsExactTies: session.userID < rival.id,   // same answer on both phones
             sendVote: { [session] vote in await session.sendTieBreakerVote(vote) },
-            sendAnswers: { [session] answers in await session.sendTieBreakerAnswers(answers) })
+            sendAnswers: { [session] answers in await session.sendTieBreakerAnswers(answers) },
+            matchID: RoomSettler.recordID(room.code, userID: session.userID),
+            onSaved: { [session] winner in
+                SavedRooms.add(room.code, userID: session.userID)
+                tieWinner = winner
+            })
         let match = TiedMatch(subject: room.subject,
                               mode: .room,
                               opponentName: rival.player.name,
@@ -293,6 +333,10 @@ private struct RoomFlow: View {
                               thirdPlace: third.map { "\($0.player.name) · \($0.score)" },
                               room: link)
         let viewModel = TieBreakerViewModel(match: match)
+        if let vote = mine.player.tieBreakerVote {
+            // You were already in this tie-breaker and closed the app.
+            viewModel.resume(previousVote: vote, opponentVote: rival.player.tieBreakerVote)
+        }
         // The other player may already have chosen.
         viewModel.receiveOpponent(vote: rival.player.tieBreakerVote, answers: rival.player.tieBreakerAnswers)
         tieBreaker = viewModel
@@ -808,6 +852,8 @@ private struct RoomResultsView: View {
     let userID: String
     let isFinal: Bool
     let tieBreaker: TieBreakerViewModel?
+    /// The winner of your tie-breaker, if one decided first place.
+    let tieWinner: TieBreakerSide?
     let onOpenTieBreaker: () -> Void
     let progress: RoomProgress?
     let rematch: RoomPlayer?
@@ -817,7 +863,18 @@ private struct RoomResultsView: View {
     let onStopWaiting: () -> Void
     let onDone: () -> Void
 
-    private var standings: [RoomStanding] { room.standings }
+    /// The room's places, with the tie-breaker's winner and bonus added.
+    private var standings: [RoomStanding] {
+        let places = room.standings
+        let leaders = places.filter { $0.rank == 1 }
+        guard let tieWinner, leaders.count == 2,
+              let winner = leaders.first(where: { ($0.id == userID) == (tieWinner == .player) }) else { return places }
+        let first = RoomStanding(player: winner.player, score: winner.score + TieBreakerRules.bonusPoints,
+                                 correct: winner.correct, rank: 1)
+        return [first] + places.filter { $0.id != winner.id }.map {
+            $0.rank == 1 ? RoomStanding(player: $0.player, score: $0.score, correct: $0.correct, rank: 2) : $0
+        }
+    }
     private var mine: RoomStanding? { standings.first { $0.id == userID } }
     private var stillPlaying: [RoomPlayer] { room.players.filter { !$0.finished } }
 
@@ -826,7 +883,7 @@ private struct RoomResultsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 6) {
-                        BTEyebrow(text: isFinal ? "FINAL RESULTS" : "LIVE RESULTS")
+                        BTEyebrow(text: stillPlaying.isEmpty || room.isTimeUp ? "FINAL RESULTS" : "LIVE RESULTS")
                         Text(headline)
                             .font(.largeTitle).bold()
                             .foregroundStyle(Color.btInk)
@@ -840,7 +897,10 @@ private struct RoomResultsView: View {
                                 Label("Waiting for \(stillPlaying.map(\.name).joined(separator: ", "))",
                                       systemImage: "hourglass")
                                     .foregroundStyle(Color.btInk)
-                                Button("Show results without waiting", action: onStopWaiting)
+                                Text("You don't have to wait. Your result is saved, and a win still counts if nobody passes you.")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.btMuted)
+                                Button("Continue without waiting", action: onStopWaiting)
                                     .font(.footnote.weight(.semibold))
                                     .foregroundStyle(Color.btPrimary)
                             }
@@ -849,7 +909,7 @@ private struct RoomResultsView: View {
 
                     if let mine {
                         HStack(spacing: 12) {
-                            stat("#\(mine.rank)", "Your place")
+                            stat("#\(mine.rank)", stillPlaying.isEmpty || room.isTimeUp ? "Your place" : "Place so far")
                             stat("\(mine.correct)/\(room.questions.count)", "Correct")
                             stat("\(mine.score)", "Points")
                         }
@@ -861,6 +921,11 @@ private struct RoomResultsView: View {
 
                     if let progress {
                         RoomProgressCard(progress: progress)
+                        if room.isUnranked {
+                            Text("Player-made quizzes give no XP or badges. They still count towards your streak.")
+                                .font(.caption)
+                                .foregroundStyle(Color.btMuted)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -890,7 +955,8 @@ private struct RoomResultsView: View {
                                 .accessibilityElement(children: .combine)
                             }
                         }
-                        Text("Equal points share a place.")
+                        Text(tieWinner == nil ? "Equal points share a place."
+                             : "Includes the +\(TieBreakerRules.bonusPoints) tie-breaker bonus. It counts for this match only, not the rankings.")
                             .font(.caption)
                             .foregroundStyle(Color.btMuted)
                     }
@@ -946,13 +1012,15 @@ private struct RoomResultsView: View {
 
     /// A6: you finished first and nobody can catch you.
     private var isWin: Bool {
-        guard isFinal, let mine else { return false }
+        guard isFinal, tieBreaker == nil, let mine else { return false }   // the tie-breaker celebrates itself
         return mine.rank == 1 && mine.score > 0 && room.players.count > 1
             && !room.canBeOvertaken(score: mine.score, by: userID)
     }
 
     private var headline: String {
         guard isFinal, let mine else { return "Nice work." }
+        // Level on zero isn't a win for anyone.
+        guard mine.score > 0 else { return "Every answer counts." }
         // Left early while others play on: only call it once nobody can catch you.
         if mine.rank == 1, room.canBeOvertaken(score: mine.score, by: userID) {
             return "In the lead so far."
@@ -1076,7 +1144,7 @@ private struct RoomTieBreakerCard: View {
     private var detail: String {
         switch viewModel.phase {
         case .offer:
-            return "Play sudden death for +\(TieBreakerRules.bonusPoints) points, or keep the shared place."
+            return "Play sudden death for +\(TieBreakerRules.bonusPoints) match points, or keep the shared place."
         case .question, .roundResult:
             return "Leaving the room now counts as a loss."
         case .keptTie:

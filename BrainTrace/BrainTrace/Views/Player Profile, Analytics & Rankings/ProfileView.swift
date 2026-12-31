@@ -167,6 +167,10 @@ struct ProfileView: View {
         }
     }
 
+    private func levelName(_ level: Int) -> String {
+        (Difficulty(rawValue: level) ?? .easy).title
+    }
+
     private var challengeSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Your challenge limits")
@@ -177,20 +181,34 @@ struct ProfileView: View {
                     Text("Adaptive range")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("Levels \(viewModel.profile.startingLevel)–\(viewModel.profile.ceilingLevel)")
+                    Text(Tournament.levelText(viewModel.profile.startingLevel, viewModel.profile.ceilingLevel))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.btPrimary)
                 }
-                Slider(value: $viewModel.ceilingSliderValue,
-                       in: Double(viewModel.profile.startingLevel)...4, step: 1)
-                    .tint(Color.btPrimary)
-                    .accessibilityLabel("Challenge ceiling")
+                // A slider needs a real range (it crashes without one): when the lowest level
+                // is already Expert there's nothing to slide.
+                if viewModel.profile.startingLevel < 4 {
+                    Slider(value: $viewModel.ceilingSliderValue,
+                           in: Double(viewModel.profile.startingLevel)...4, step: 1)
+                        .tint(Color.btPrimary)
+                        .accessibilityLabel("Challenge ceiling")
+                        .accessibilityValue(levelName(viewModel.profile.ceilingLevel))
+                } else {
+                    Slider(value: .constant(4), in: 1...4, step: 1)
+                        .tint(Color.btPrimary)
+                        .disabled(true)
+                        .accessibilityLabel("Challenge ceiling")
+                        .accessibilityValue(levelName(4))
+                }
                 HStack {
-                    Text("Foundation"); Spacer(); Text("Advanced")
+                    // The slider starts at the player's own lowest level.
+                    Text(levelName(viewModel.profile.startingLevel < 4 ? viewModel.profile.startingLevel : 1))
+                    Spacer()
+                    Text(levelName(4))
                 }
                 .font(.caption2)
                 .foregroundStyle(Color.btTextMuted)
-                Text("AI stays inside your range. Lower your ceiling anytime.")
+                Text("Practice stays inside your range. You can change it anytime.")
                     .font(.caption)
                     .foregroundStyle(Color.btTextMuted)
             }
@@ -296,10 +314,10 @@ struct EditProfileSheet: View {
                 }
                 .listRowBackground(Color.btSurface)
                 Section("Difficulty preferences") {
-                    Stepper("Starting level: \(player.settings.startingLevel)",
+                    Stepper("Lowest level: \((Difficulty(rawValue: player.settings.startingLevel) ?? .easy).title)",
                             value: $player.settings.startingLevel,
                             in: 1...player.settings.ceilingLevel)
-                    Stepper("Challenge ceiling: \(player.settings.ceilingLevel)",
+                    Stepper("Challenge ceiling: \((Difficulty(rawValue: player.settings.ceilingLevel) ?? .expert).title)",
                             value: $player.settings.ceilingLevel,
                             in: player.settings.startingLevel...4)
                 }

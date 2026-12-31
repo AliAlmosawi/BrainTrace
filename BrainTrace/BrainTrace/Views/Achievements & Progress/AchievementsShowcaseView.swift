@@ -25,6 +25,7 @@ struct AchievementsShowcaseView: View {
                     errorState(message)
                 } else if viewModel.records.isEmpty {
                     emptyState
+                    allBadgesButton
                 } else {
                     levelCard
                     showcaseSection
@@ -40,6 +41,10 @@ struct AchievementsShowcaseView: View {
         .task {
             // Reload on every visit so new matches (e.g. a tie-breaker) show up.
             await viewModel.load()
+        }
+        // Matches from another phone arrived, or a result was corrected, while this is open.
+        .onChange(of: PlayerStore.shared.matches) {
+            Task { await viewModel.load() }
         }
         .sheet(isPresented: $isEditingShowcase) {
             EditShowcaseView(viewModel: viewModel)
@@ -154,13 +159,17 @@ struct AchievementsShowcaseView: View {
             }
             .buttonStyle(BTPrimaryButtonStyle())
 
-            Button {
-                isEditingShowcase = true
-            } label: {
-                Text("Edit badge showcase")
-            }
-            .buttonStyle(BTSecondaryButtonStyle())
+            allBadgesButton
         }
+    }
+
+    private var allBadgesButton: some View {
+        Button {
+            isEditingShowcase = true
+        } label: {
+            Text("All badges & showcase")
+        }
+        .buttonStyle(BTSecondaryButtonStyle())
     }
 }
 

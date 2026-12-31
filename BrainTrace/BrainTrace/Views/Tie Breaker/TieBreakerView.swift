@@ -219,10 +219,13 @@ struct ExtraChanceSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Sudden Death Bonus", systemImage: "bolt")
                         .font(.headline)
-                    Text("Up to \(viewModel.maxRounds) \(match.subject.rawValue) questions · \(Int(viewModel.timeLimit)) seconds each · +\(TieBreakerRules.bonusPoints) points to the winner")
+                    Text("Up to \(viewModel.maxRounds) \(match.subject.rawValue) questions · \(Int(viewModel.timeLimit)) seconds each · +\(TieBreakerRules.bonusPoints) match points to the winner")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text("Correct beats incorrect. If both are correct, the faster answer wins. If neither wins a round, a new question follows. After \(viewModel.maxRounds) rounds, the quicker total time on correct answers wins.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("The bonus counts for this match's score, not for XP or the rankings.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

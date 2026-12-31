@@ -102,7 +102,7 @@ struct RoundSection: View {
                 Spacer()
                 BadgePill(text: statusText.uppercased(), style: round.isClosed ? .lavender : .mint)
             }
-            Text("\(round.playerIDs.count) players · \(round.groups.count) group\(round.groups.count == 1 ? "" : "s") · \(round.questionIDs.count) questions")
+            Text("\(round.playerIDs.count.counted("player")) · \(round.groups.count) group\(round.groups.count == 1 ? "" : "s") · \(round.questionIDs.count.counted("question"))")
                 .btFont(size: 12)
                 .foregroundColor(.btMuted)
 
@@ -180,7 +180,8 @@ struct GroupCard: View {
 // MARK: - Host autopilot
 
 extension View {
-    /// On an admin's phone, starts tournaments at their time and moves rounds on
+    /// Starts tournaments at their time and moves rounds on: an admin's phone first, or a
+    /// joined player's phone if no admin has the app open
     /// (closes a round when its time is up or everyone in it has finished, then draws the next).
     func hostsTournaments() -> some View { modifier(HostAutopilot()) }
 }
@@ -197,9 +198,9 @@ private struct HostAutopilot: ViewModifier {
         let hosts = appState.isAdmin(auth: auth, demo: demo)
             || (appState.mode == .testing && store.hasSimulatedPlayers)
         content.task(id: hosts) {
-            guard hosts else { return }
             while !Task.isCancelled {
-                store.autoAdvanceAll()
+                // No admin's app open? Then the players' phones keep the tournament going.
+                if hosts { store.autoAdvanceAll() } else { store.autoAdvanceAsPlayer() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -224,6 +225,11 @@ enum TournamentHistory {
         // The day you played, not the day this was saved, so streaks stay right.
         let playedAt = tournament.rounds.last { $0.playerIDs.contains(you.playerID) }?.closesAt ?? Date()
 
+        // Every question you were given counts, also the ones you never opened.
+        let given = tournament.rounds
+            .filter { round in round.groups.contains { !$0.isBye && $0.playerIDs.contains(you.playerID) } }
+            .map(\.questionIDs.count).reduce(0, +)
+
         if player.matches.contains(where: { $0.id == tournament.id }) {
             player.settleTournament(id: tournament.id, won: won, shared: false)
             return
@@ -234,7 +240,7 @@ enum TournamentHistory {
                                   mode: .tournament,
                                   difficultyLevel: tournament.difficultyLevel,
                                   questionsCorrect: you.correct,
-                                  questionsTotal: you.answered,
+                                  questionsTotal: max(you.answered, given),
                                   won: won))
     }
 }

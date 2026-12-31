@@ -65,14 +65,19 @@ final class ProfileViewModel {
 
     // MARK: Mastery
 
-    func mastery(for range: MasteryRange) -> [SubjectMastery] {
-        let records = player.matches.filter { record in range.startDate.map { record.date >= $0 } ?? true }
-        let scores = ProgressCalculator.masteryScores(in: records)
+    /// Mastery today, the same numbers as in the recent trace.
+    var currentMastery: [SubjectMastery] {
+        let scores = ProgressCalculator.masteryScores(in: player.matches)
         // Order matters for the radar chart: top, right, bottom, left
         return QuizSubject.allCases.map { SubjectMastery(name: $0.rawValue, value: Double(scores[$0] ?? 0)) }
     }
 
-    var currentMastery: [SubjectMastery] { mastery(for: masteryRange) }
+    /// What the selected period changed, e.g. "Logic +12 · Tech -3".
+    var masteryChangesText: String {
+        guard let start = masteryRange.startDate else { return "From all your matches." }
+        return "Last \(masteryRange.rawValue): "
+            + (ProgressCalculator.masteryChanges(in: player.matches, since: start) ?? "no change")
+    }
 
     /// e.g. "Logic +9 this week", or nil when nothing changed.
     var biggestGainText: String? {
@@ -148,7 +153,11 @@ final class ProfileViewModel {
     var highlightTitle: String {
         guard let you else { return "No ranking yet" }
         if audience == .friends && FriendStore.shared.friends.isEmpty { return "No friends added yet" }
-        return "#\(you.rank) of \(rankedLeaderboard.count) · \(player.handle)"
+        // No points, no place: otherwise a new month starts with everyone at "#1".
+        guard you.entry.points > 0 else {
+            return period == .previousMonth ? "Not ranked in \(period.shortName)" : "Not ranked yet"
+        }
+        return "#\(you.rank) of \(rankedLeaderboard.filter { $0.entry.points > 0 }.count) · \(player.handle)"
     }
 
     var highlightDetail: String {
@@ -156,9 +165,11 @@ final class ProfileViewModel {
         if audience == .friends && FriendStore.shared.friends.isEmpty {
             return "Add a friend by their handle below, or invite someone to play with you."
         }
-        return you.entry.points == 0
-            ? "No season points yet · \(period.shortName)"
-            : "\(you.entry.points.formatted()) season points · \(period.shortName)"
+        guard you.entry.points > 0 else {
+            return period == .previousMonth ? "You had no season points that month."
+                                            : "Play a ranked match to join the rankings."
+        }
+        return "\(you.entry.points.formatted()) season points · \(period.shortName)"
     }
 
     var rankingsLinkDetail: String {
@@ -183,7 +194,7 @@ final class ProfileViewModel {
         let month = now.formatted(.dateTime.month(.wide))
         guard let interval = calendar.dateInterval(of: .month, for: now) else { return "\(month) season" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: interval.end).day ?? 0
-        return "\(month) season · Ends in \(days) \(days == 1 ? "day" : "days")"
+        return "\(month) season · " + (days <= 1 ? "Ends today" : "Ends in \(days) days")
     }
 }
 

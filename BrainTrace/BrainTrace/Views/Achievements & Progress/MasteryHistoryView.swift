@@ -52,13 +52,13 @@ struct MasteryHistoryView: View {
                 Text("Subject mastery")
                     .font(.headline)
                 Spacer()
-                Text("0–100 · \(viewModel.selectedPeriod.rawValue)")
+                Text("0–100 · Today")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            if viewModel.periodRecords.isEmpty {
-                Text("No matches in this period yet.")
+            if viewModel.records.isEmpty {
+                Text("No matches yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 200)
@@ -67,6 +67,8 @@ struct MasteryHistoryView: View {
                     .frame(height: 240)
             }
 
+            Text(viewModel.masteryChangesText)
+                .font(.subheadline.weight(.medium))
             Text(viewModel.periodRangeText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -89,6 +91,13 @@ struct MasteryHistoryView: View {
             }
 
             VStack(spacing: 0) {
+                if viewModel.recentTrace.isEmpty {
+                    Text("No matches in this period yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
                 ForEach(viewModel.recentTrace) { entry in
                     NavigationLink {
                         if let record = viewModel.record(for: entry) {

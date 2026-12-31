@@ -360,7 +360,7 @@ struct NewTournamentView: View {
                     Text("None").tag(0)
                     ForEach(1...17, id: \.self) { Text("SDG \($0)").tag($0) }
                 }
-                Stepper("\(questionsPerRound) questions per round", value: $questionsPerRound, in: 1...15)
+                Stepper("\(questionsPerRound.counted("question")) per round", value: $questionsPerRound, in: 1...15)
                 Stepper("\(secondsPerQuestion) seconds per question",
                         value: $secondsPerQuestion, in: 10...120, step: 5)
             }
@@ -382,7 +382,7 @@ struct NewTournamentView: View {
                         .font(.footnote)
                         .foregroundStyle(Color.btDanger)
                 } else if !hasEnoughQuestions {
-                    Text("Add at least \(questionsPerRound) questions, enough for one round (\(totalQuestions) so far).")
+                    Text("Add at least \(questionsPerRound.counted("question")), enough for one round (\(totalQuestions) so far).")
                         .font(.footnote)
                         .foregroundStyle(Color.btDanger)
                 } else if !canCreate {
@@ -402,7 +402,7 @@ struct NewTournamentView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = Calendar.current.isDateInToday(startsAt) ? "'Today' HH:mm"
             : Calendar.current.isDateInTomorrow(startsAt) ? "'Tomorrow' HH:mm" : "EEE d MMM, HH:mm"
-        let questions = totalQuestions > 0 ? "\(totalQuestions) questions" : "no questions yet"
+        let questions = totalQuestions > 0 ? totalQuestions.counted("question") : "no questions yet"
         return "\(formatter.string(from: startsAt)) · \(capacity) places · \(format.shortTitle) · \(level.title) · \(questions)"
     }
 

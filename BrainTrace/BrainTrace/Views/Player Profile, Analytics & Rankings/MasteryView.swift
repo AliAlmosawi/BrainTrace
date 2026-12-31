@@ -33,11 +33,14 @@ struct MasteryView: View {
                         Text("Subject mastery")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text(viewModel.masteryRange.caption)
+                        Text("0–100 · Today")
                             .font(.caption2)
                             .foregroundStyle(Color.btTextMuted)
                     }
                     RadarChart(subjects: viewModel.currentMastery)
+                    Text(viewModel.masteryChangesText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.btTextMuted)
                 }
                 .btCard()
 

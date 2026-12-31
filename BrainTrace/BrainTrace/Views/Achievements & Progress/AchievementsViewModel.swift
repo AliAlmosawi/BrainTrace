@@ -47,7 +47,6 @@ final class AchievementsViewModel: ObservableObject {
             records = try await service.fetchMatchHistory()
             achievements = ProgressCalculator.achievements(from: records)
             pinnedIDs = loadPinnedIDs()
-            savePinnedIDs()   // so first-visit defaults are stored too
         } catch {
             errorMessage = "Couldn't load your progress. \(error.localizedDescription)"
         }
@@ -86,9 +85,16 @@ final class AchievementsViewModel: ObservableObject {
         return records.filter { $0.date >= start }
     }
 
-    /// Mastery per subject using only matches in the selected period.
+    /// Mastery per subject today, the same numbers as in the list below the chart.
     var masteryScores: [QuizSubject: Int] {
-        ProgressCalculator.masteryScores(in: periodRecords)
+        ProgressCalculator.masteryScores(in: records)
+    }
+
+    /// What the selected period changed, e.g. "Logic +12 · Tech -3".
+    var masteryChangesText: String {
+        if selectedPeriod == .allTime { return "From all your matches." }
+        let changes = ProgressCalculator.masteryChanges(in: records, since: selectedPeriod.startDate(from: Date()))
+        return "Last \(selectedPeriod.rawValue): " + (changes ?? "no change")
     }
 
     var recentTrace: [TraceEntry] {
@@ -153,8 +159,11 @@ final class AchievementsViewModel: ObservableObject {
         if let saved = ShowcaseStorage.load(defaults) {
             return saved.filter { unlockedIDs.contains($0) }
         }
-        // First visit: pin the first unlocked badges.
-        return Array(unlockedAchievements.prefix(maxPinned).map { $0.id })
+        // First visit: pin the first unlocked badges. Saved without a date, so a showcase
+        // chosen on another phone always wins once it arrives.
+        let first = Array(unlockedAchievements.prefix(maxPinned).map { $0.id })
+        if !first.isEmpty { ShowcaseStorage.save(first, defaults, savedAt: nil, syncs: false) }
+        return first
     }
 
     private func savePinnedIDs() {
@@ -189,7 +198,8 @@ enum ShowcaseStorage {
     /// Pins a badge if there is room. Returns false when the showcase is already full.
     @discardableResult
     static func pin(_ id: String, defaults: UserDefaults = .standard) -> Bool {
-        var ids = load(defaults) ?? []
+        let unlocked = Set(PlayerStore.shared.unlockedAchievements.map(\.id))
+        var ids = (load(defaults) ?? []).filter { unlocked.contains($0) }
         guard !ids.contains(id) else { return true }
         guard ids.count < maxPinned else { return false }
         ids.append(id)

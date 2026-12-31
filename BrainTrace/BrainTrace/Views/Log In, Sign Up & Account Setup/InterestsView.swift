@@ -71,9 +71,9 @@ struct InterestsView: View {
                                          range: startLevel...4)
 
                                 HStack {
-                                    Text("Foundation")
+                                    Text(Difficulty.easy.title)
                                     Spacer()
-                                    Text("Advanced")
+                                    Text(Difficulty.expert.title)
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Color.btMuted)
@@ -196,7 +196,7 @@ struct InterestsView: View {
             HStack {
                 Text(title).foregroundStyle(Color.btInk)
                 Spacer()
-                Text("Level \(Int(value.wrappedValue)) · \(levelName(value.wrappedValue))")
+                Text(levelName(value.wrappedValue))
                     .bold()
                     .foregroundStyle(Color.btPrimary)
                     .contentTransition(.numericText())

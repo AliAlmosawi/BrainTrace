@@ -118,6 +118,9 @@ struct RoomPlayer: Identifiable, Hashable {
         return entry
     }
 
+    /// false if every question ran out of time or was never opened.
+    var hasAnswered: Bool { answers.contains { $0 >= 0 } }
+
     func correctCount(in questions: [RoomQuestion]) -> Int {
         zip(answers, questions).filter { $0 == $1.correctIndex }.count
     }

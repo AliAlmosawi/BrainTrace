@@ -361,9 +361,12 @@ extension Tournament {
 /// Later rounds keep the bracket order, so neighbouring groups' winners meet next
 /// (that's what makes the branches). A group of one is a bye (goes straight through).
 enum BracketDraw {
-    static func groups(for playerIDs: [String], size: Int, keepOrder: Bool = false) -> [MatchGroup] {
+    /// `seed` (the tournament's id) decides the random order, so every phone draws the same groups.
+    static func groups(for playerIDs: [String], size: Int, keepOrder: Bool = false, seed: String = "") -> [MatchGroup] {
         guard !playerIDs.isEmpty else { return [] }
-        let ordered = keepOrder ? playerIDs : playerIDs.shuffled()
+        let ordered = keepOrder ? playerIDs : playerIDs.sorted {
+            (TournamentQuestion.stableHash(seed + $0), $0) < (TournamentQuestion.stableHash(seed + $1), $1)
+        }
         return chunks(count: ordered.count, size: size).map { indices in
             MatchGroup(playerIDs: indices.map { ordered[$0] })
         }
@@ -446,7 +449,7 @@ extension Tournament {
     }
 
     var featuredDetails: String {
-        "\(participantCount) learners · \(groupSize == 2 ? "1-on-1 knockout" : "Groups of \(groupSize)") · \(levelText)"
+        "\(participantCount.counted("learner")) · \(groupSize == 2 ? "1-on-1 knockout" : "Groups of \(groupSize)") · \(levelText)"
     }
 
     var scheduleLine: String {
@@ -589,4 +592,9 @@ extension Tournament {
 
     /// Middle of the level range, on the 1–4 difficulty scale used by match history.
     var difficultyLevel: Int { min(4, max(1, (minLevel + maxLevel) / 2)) }
+}
+
+extension Int {
+    /// "1 question", "5 questions".
+    func counted(_ noun: String) -> String { "\(self) \(noun)\(self == 1 ? "" : "s")" }
 }

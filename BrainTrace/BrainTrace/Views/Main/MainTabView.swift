@@ -77,10 +77,14 @@ private struct PlayerTabView: View {
             }
         }
         .tint(Color.btPrimary)
+        // Badges earned while no match screen is open, e.g. when a tournament ends (Feature 10).
+        .announcesNewBadges(isFallback: true)
         // Pop-up when a tournament you joined is cancelled, starts, or changes schedule (Ali AlMawlani).
         .onChange(of: pendingNotice?.id, initial: true) {
             if shownNotice == nil { shownNotice = pendingNotice }
         }
+        // Keeps tournaments you joined going when no admin has the app open.
+        .hostsTournaments()
         // Saves a tournament result as soon as your run is over, whichever screen you're on.
         .task(id: tournamentRunKey) {
             await PlayerStore.shared.waitForCloud()      // so a new phone doesn't save it twice
@@ -88,6 +92,12 @@ private struct PlayerTabView: View {
             for tournament in store.tournaments where store.isJoined(tournament) {
                 TournamentHistory.recordIfFinished(tournament, store: store, player: PlayerStore.shared)
             }
+        }
+        // Rooms you left before everyone finished: save their final result (Feature 5).
+        .task(id: auth.user?.uid) {
+            await PlayerStore.shared.waitForCloud()
+            guard !Task.isCancelled, let uid = auth.user?.uid else { return }
+            RoomSettler.settle(userID: uid)
         }
         .sheet(item: $shownNotice) { notice in
             NoticeSheet(notice: notice) { selection = .tournaments }

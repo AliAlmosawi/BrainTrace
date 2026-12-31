@@ -188,6 +188,8 @@ struct PlayView: View {
         .fullScreenCover(item: $practiceEntry) { entry in
             PracticeFlowView(entry: entry)
         }
+        // Let go of the code box first, or the keyboard comes back when the match is over.
+        .onChange(of: openRoom) { if openRoom != nil { codeFocused = false } }
         .fullScreenCover(item: $openRoom) { entry in
             if let uid = auth.user?.uid {
                 RoomFlowView(code: entry.code, userID: uid)
@@ -232,6 +234,7 @@ struct PlayView: View {
             return
         }
         joinError = nil
+        codeFocused = false
         let typed = RoomService.normalize(roomCode)
         if let tournament = tournaments.tournaments.first(where: { $0.inviteCode == typed && !$0.isCancelled }) {
             roomCode = ""

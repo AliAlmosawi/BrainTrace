@@ -179,7 +179,7 @@ struct PlaySessionView: View {
 
         case .waitingForDraw where t.neverStarted(at: now):
             message(icon: "clock.badge.xmark", title: "This tournament didn't start",
-                    text: "It needs at least \(Tournament.minimumPlayers) players and an organiser to start it. No scores were recorded.")
+                    text: "It needs at least \(Tournament.minimumPlayers) players, and someone in the app at the time. No scores were recorded.")
             Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
 
         case .waitingForDraw:
@@ -201,7 +201,7 @@ struct PlaySessionView: View {
 
         case .playing(let round, let group) where now >= round.closesAt:
             message(icon: "clock", title: "Time's up · \(t.roundName(round))",
-                    text: "The answers you gave count. The next step appears when the organiser's app closes the round.")
+                    text: "The answers you gave count. The next step appears in a few seconds.")
             GroupCard(tournament: t, round: round, group: group, title: "Your group")
             miniBracket(t)
 
@@ -209,7 +209,7 @@ struct PlaySessionView: View {
             let started = !store.roundPlay(in: t.id, round: round.number).responses.isEmpty
             roundIntro(t, round, group,
                        headline: "\(t.roundName(round)) · your group",
-                       detail: "Win this match to move up the bracket. Lose and you're eliminated. Answer \(round.questionIDs.count) questions: right and fast scores best. Closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now))))).")
+                       detail: "Win this match to move up the bracket. Lose and you're eliminated. Answer \(round.questionIDs.count.counted("question")): right and fast scores best. Closes in \(clockText(max(0, Int(round.closesAt.timeIntervalSince(now))))).")
             Button(started ? "Continue round" : "Start \(t.roundName(round).lowercased())") { play(t, round) }
                 .buttonStyle(BTButtonStyle())
 
@@ -417,7 +417,7 @@ private struct LobbyStage: View {
                     .monospacedDigit()
                     .foregroundColor(.btInk)
                 Text(remaining > 0 ? "Until the draw · Starts at \(tournament.startTimeText)"
-                                   : enoughPlayers ? "The host is drawing random groups. Stay here."
+                                   : enoughPlayers ? "Random groups are being drawn. Stay here."
                                    : "At least \(Tournament.minimumPlayers) players are needed to start.")
                     .btFont(size: 13)
                     .foregroundColor(.btInk)
@@ -435,7 +435,7 @@ private struct LobbyStage: View {
                     .foregroundColor(.btInk)
                 Group {
                     Text("• You're drawn at random into \(tournament.groupSize == 2 ? "a 1-on-1 duel" : "a group of \(tournament.groupSize)").")
-                    Text("• Everyone in the group answers the same \(tournament.questionsPerRound) questions.")
+                    Text("• Everyone in the group answers the same \(tournament.questionsPerRound == 1 ? "question" : "\(tournament.questionsPerRound) questions").")
                     Text("• Only the group winner moves up the bracket. Everyone else is eliminated.")
                     Text("• The match is decided on score: up to 100 a question, more for faster right answers.")
                     Text("• Keep winning until the final crowns the champion.")

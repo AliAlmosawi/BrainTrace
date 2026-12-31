@@ -162,7 +162,7 @@ struct TournamentDetailView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         detailRow("person.3", t.groupSize == 2 ? "1-on-1 knockout" : "Random groups of \(t.groupSize)",
                                   "The top player in each group goes through.")
-                        detailRow("checklist", "\(t.questionsPerRound) questions a round · \(t.secondsPerQuestion)s each",
+                        detailRow("checklist", "\(t.questionsPerRound.counted("question")) a round · \(t.secondsPerQuestion)s each",
                                   "Up to 100 points a question; faster right answers score more.")
                         detailRow("trophy", "Final standings: 1st, 2nd, 3rd…",
                                   "Players knocked out later place higher.")
@@ -181,7 +181,7 @@ struct TournamentDetailView: View {
         if phase == .cancelled { return ("xmark.circle", "This tournament was cancelled", "No scores will be recorded.") }
         if t.neverStarted() {
             return ("clock.badge.xmark", "This tournament didn't start",
-                    "It needs at least \(Tournament.minimumPlayers) players and an organiser to start it. No scores were recorded.")
+                    "It needs at least \(Tournament.minimumPlayers) players, and someone in the app at the time. No scores were recorded.")
         }
         switch status {
         case .finished(let place):
@@ -281,7 +281,7 @@ struct TournamentDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 BadgePill(text: t.phaseLabel.uppercased(), style: .mint)
                 Text(phase == .cancelled ? "This tournament was cancelled"
-                     : t.hasStarted ? "\(t.bracketPlayerIDs.count) players in the bracket"
+                     : t.hasStarted ? "\(t.bracketPlayerIDs.count.counted("player")) in the bracket"
                      : phase == .ended ? "Ended without starting"
                      : joined == 0 ? "Ready for the first learner"
                      : "\(joined) of \(t.capacity) places filled")
@@ -289,7 +289,7 @@ struct TournamentDetailView: View {
                     .foregroundColor(.white)
                 Group {
                     Text(t.scheduleLine)
-                    Text("\(t.formatLine) · \(t.questionsPerRound) questions a round · \(t.questionCount) in the pool")
+                    Text("\(t.formatLine) · \(t.questionsPerRound.counted("question")) a round · \(t.questionCount) in the pool")
                 }
                 .btFont(size: 12)
                 .foregroundColor(.white.opacity(0.75))
@@ -412,7 +412,7 @@ struct TournamentDetailView: View {
                         .btFont(size: 17, weight: .semibold)
                         .foregroundColor(.btInk)
                     Text(t.currentPhase == .ended ? "The start time passed without a draw."
-                         : "Groups are drawn at random and it starts by itself at \(t.startTimeText) once \(Tournament.minimumPlayers) players have joined, while the app is open on an admin's phone.")
+                         : "Groups are drawn at random and it starts by itself at \(t.startTimeText) once \(Tournament.minimumPlayers) players have joined. You don't have to be there: a player's app can start it too.")
                         .btFont(size: 12)
                         .foregroundColor(.btMuted)
                     if t.questionCount < needed {

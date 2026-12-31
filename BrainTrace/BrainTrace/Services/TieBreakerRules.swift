@@ -15,7 +15,7 @@
 //  6. If the totals are exactly equal, the correct answer that was recorded first wins.
 //     Answers are recorded one at a time, so this is always strict.
 //  7. Only exception: if nobody answered any tie-breaker question correctly,
-//     nobody earned the win and the match stays a draw.
+//     nobody earned the win and they share first place.
 //
 
 import Foundation
@@ -29,7 +29,9 @@ enum TieBreakerRules {
     static func judge(question: TieBreakerQuestion,
                       player: RoundAnswer,
                       opponent: RoundAnswer,
-                      opponentName: String) -> RoundVerdict {
+                      opponentName: String,
+                      isLastRound: Bool = false) -> RoundVerdict {
+        let whatNext = isLastRound ? "That was the last round." : "Next round."
         let playerCorrect = player.isCorrect(for: question)
         let opponentCorrect = opponent.isCorrect(for: question)
 
@@ -39,11 +41,11 @@ enum TieBreakerRules {
         case (false, true):
             return .won(by: .opponent, reason: "Only \(opponentName) answered correctly.")
         case (false, false):
-            return .undecided(reason: "Neither of you got it. Next round.")
+            return .undecided(reason: "Neither of you got it. \(whatNext)")
         case (true, true):
             let gap = abs(player.time - opponent.time)
             guard gap >= speedMargin else {
-                return .undecided(reason: "Both correct at the same speed. Next round.")
+                return .undecided(reason: "Both correct at the same speed. \(whatNext)")
             }
             let gapText = String(format: "%.1f", gap)
             return player.time < opponent.time
@@ -66,7 +68,7 @@ enum TieBreakerRules {
             $0.player.isCorrect(for: $0.question) && $0.opponent.isCorrect(for: $0.question)
         }
         guard !bothCorrectRounds.isEmpty else {
-            return (nil, "No correct answers in \(count) rounds. Nobody earned the win, so the match stays a draw.")
+            return (nil, "No correct answers in \(count) rounds. You share first place.")
         }
 
         let playerTotal = rounds.reduce(0) { $0 + countedTime($1.player, for: $1.question) }

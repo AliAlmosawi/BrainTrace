@@ -138,10 +138,17 @@ service cloud.firestore {
         && request.resource.data.appealedAt == request.time;
     }
 
-    // Tournaments: everyone reads, only admins create or edit.
+    // Tournaments: everyone reads, only admins create, edit or delete.
     match /tournaments/{id} {
       allow read: if signedIn();
       allow write: if isAdmin();
+      // After the start time, a player who joined may move it on (draw the groups, close a
+      // round), so it runs without an admin. They can't change the start time or delete it.
+      allow update: if signedIn() && notSuspended()
+        && request.time >= resource.data.startsAt
+        && changes().hasOnly(['json', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && get(/databases/$(database)/documents/tournamentPlayers/$(request.auth.uid)).data.json.matches('.*' + id + '.*');
     }
 
     // Each player's tournament joins and answers.

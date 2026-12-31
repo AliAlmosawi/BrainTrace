@@ -763,6 +763,13 @@ struct BotPracticeView: View {
         stage = .feedback
     }
 
+    /// The level of the questions you really answered, not the one you ended on.
+    private var averageLevel: Int {
+        guard !answers.isEmpty else { return engine.current.rawValue }
+        let sum = answers.map(\.question.difficulty.rawValue).reduce(0, +)
+        return min(4, max(1, Int((Double(sum) / Double(answers.count)).rounded())))
+    }
+
     private func nextStep() {
         if index + 1 >= totalQuestions {
             progress.recordMatch(correct: correctCount,
@@ -775,7 +782,7 @@ struct BotPracticeView: View {
                                                   date: Date(),
                                                   subject: subject,
                                                   mode: .botPractice,
-                                                  difficultyLevel: engine.current.rawValue,
+                                                  difficultyLevel: averageLevel,
                                                   questionsCorrect: correctCount,
                                                   questionsTotal: answers.count,
                                                   won: false))

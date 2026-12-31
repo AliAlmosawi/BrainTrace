@@ -163,7 +163,7 @@ struct EditTournamentView: View {
     private var moreSection: some View {
         Section {
             DisclosureGroup("More options", isExpanded: $showMore) {
-                Stepper("\(questionsPerRound) questions per round", value: $questionsPerRound, in: 1...15)
+                Stepper("\(questionsPerRound.counted("question")) per round", value: $questionsPerRound, in: 1...15)
                 Stepper("\(secondsPerQuestion) seconds per question",
                         value: $secondsPerQuestion, in: 10...120, step: 5)
             }

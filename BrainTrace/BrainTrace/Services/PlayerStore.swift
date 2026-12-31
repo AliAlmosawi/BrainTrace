@@ -37,7 +37,14 @@ final class PlayerStore {
     private(set) var email: String?
     private(set) var matches: [MatchRecord] = []
     /// Badges the latest match unlocked, waiting for `announcesNewBadges()` to show them (Feature 10).
-    private(set) var newBadges: [Achievement] = []
+    /// Kept on the phone too, so closing the app doesn't lose the message.
+    private(set) var newBadges: [Achievement] = [] {
+        didSet {
+            guard !isLoading, let userID else { return }
+            UserDefaults.standard.set(newBadges.map(\.id), forKey: Self.newBadgesKey + userID)
+        }
+    }
+    private static let newBadgesKey = "braintrace.newBadges."
 
     var settings = PlayerSettings() {
         didSet {
@@ -69,7 +76,6 @@ final class PlayerStore {
         self.email = email
         guard id != userID else { return }
         userID = id
-        newBadges = []
         load()
         hasCloudAnswer = false
         cloud?.start(userID: id)
@@ -143,13 +149,13 @@ final class PlayerStore {
     /// Any badges it unlocks are kept in `newBadges` so the screen can announce them.
     /// The Tie Breaker passes `announcesBadges: false` because it shows its own badge sheet.
     func record(_ match: MatchRecord, announcesBadges: Bool = true) {
-        guard userID != nil else { return }
+        guard userID != nil, !matches.contains(where: { $0.id == match.id }) else { return }   // never twice
         let unlockedBefore = Set(unlockedAchievements.map(\.id))
         matches.append(match)
         save()
         LeaderboardService.publish(self)   // keep the online rankings up to date (Feature 11)
         if announcesBadges {
-            newBadges = unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
+            newBadges += unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
         }
     }
 
@@ -169,7 +175,27 @@ final class PlayerStore {
                                      sharedFirst: shared ? true : nil)
         save()
         LeaderboardService.publish(self)
-        newBadges = unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
+        newBadges += unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
+    }
+
+    /// Feature 5: the final result of a room you left before everyone had finished.
+    /// Corrects the saved match, or adds it if the app was closed before it was saved.
+    func settleRoom(_ match: MatchRecord) {
+        guard let index = matches.firstIndex(where: { $0.id == match.id }) else {
+            record(match)
+            return
+        }
+        let old = matches[index]
+        guard match.won, !old.won || old.sharedFirst != match.sharedFirst else { return }
+        let unlockedBefore = Set(unlockedAchievements.map(\.id))
+        matches[index] = MatchRecord(id: old.id, date: old.date, subject: old.subject, mode: old.mode,
+                                     difficultyLevel: old.difficultyLevel,
+                                     questionsCorrect: old.questionsCorrect,
+                                     questionsTotal: old.questionsTotal,
+                                     won: true, sharedFirst: match.sharedFirst, unranked: old.unranked)
+        save()
+        LeaderboardService.publish(self)
+        newBadges += unlockedAchievements.filter { !unlockedBefore.contains($0.id) }
     }
 
     /// Called once the new badges are on screen.
@@ -269,6 +295,7 @@ final class PlayerStore {
         settings = PlayerSettings()
         settingsSavedAt = nil
         matches = []
+        newBadges = []
         guard let userID,
               let data = UserDefaults.standard.data(forKey: Self.keyPrefix + userID),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
@@ -278,6 +305,8 @@ final class PlayerStore {
         settings.startingLevel = min(max(settings.startingLevel, 1), settings.ceilingLevel)
         matches = snapshot.matches
         settingsSavedAt = snapshot.settingsSavedAt
+        let waiting = UserDefaults.standard.stringArray(forKey: Self.newBadgesKey + userID) ?? []
+        newBadges = unlockedAchievements.filter { waiting.contains($0.id) }
     }
 
     /// Saves on the phone, then uploads to the cloud copy a moment later.

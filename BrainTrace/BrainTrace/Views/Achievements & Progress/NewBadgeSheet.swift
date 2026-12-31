@@ -13,9 +13,17 @@ import SwiftUI
 
 extension View {
     /// Shows the "New badge unlocked" sheet when the latest match unlocked badges.
-    func announcesNewBadges() -> some View {
-        modifier(NewBadgeAnnouncer())
+    /// `isFallback`: for the tabs, which only announce when no match screen is open.
+    func announcesNewBadges(isFallback: Bool = false) -> some View {
+        modifier(NewBadgeAnnouncer(isFallback: isFallback))
     }
+}
+
+/// The open screens that can announce badges. Only the one on top does.
+@Observable
+private final class BadgeScreens {
+    static let shared = BadgeScreens()
+    var open: [UUID] = []
 }
 
 /// The badges to show. Copied out of PlayerStore so the sheet keeps them while it closes.
@@ -25,13 +33,29 @@ private struct BadgeAnnouncement: Identifiable {
 }
 
 private struct NewBadgeAnnouncer: ViewModifier {
+    let isFallback: Bool
     @State private var announcement: BadgeAnnouncement?
+    @State private var id = UUID()
+
+    private var isOnTop: Bool {
+        isFallback ? BadgeScreens.shared.open.isEmpty : BadgeScreens.shared.open.last == id
+    }
+    /// The badges this screen should announce now.
+    private var waiting: [Achievement] { isOnTop ? PlayerStore.shared.newBadges : [] }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: PlayerStore.shared.newBadges, initial: true) { _, badges in
-                guard !badges.isEmpty else { return }
-                announcement = BadgeAnnouncement(badges: badges)
+            .onAppear {
+                guard !isFallback, !BadgeScreens.shared.open.contains(id) else { return }
+                BadgeScreens.shared.open.append(id)
+            }
+            .onDisappear { BadgeScreens.shared.open.removeAll { $0 == id } }
+            .task(id: waiting) {
+                guard !waiting.isEmpty else { return }
+                // Back on the tabs: let the match screen finish closing first.
+                if isFallback { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled, !waiting.isEmpty else { return }
+                announcement = BadgeAnnouncement(badges: waiting)
                 PlayerStore.shared.clearNewBadges()
             }
             .sheet(item: $announcement) { announcement in
@@ -99,6 +123,6 @@ struct NewBadgeSheet: View {
 
 #Preview {
     NewBadgeSheet(badges: [Achievement(id: "sample", title: "Sharp Thinker",
-                                       detail: "5 high-tier reasoning solves",
+                                       detail: "Get 70% right in 5 Hard or Expert Logic matches",
                                        iconName: "brain.head.profile", target: 5, progress: 5)])
 }
