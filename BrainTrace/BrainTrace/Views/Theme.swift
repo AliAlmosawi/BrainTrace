@@ -4,7 +4,7 @@
 //
 //  Shared visual language for Brain Trace: colors, backgrounds,
 //  card styles and button styles.
-//  Light mode = "Fresh mint", Dark mode = "Midnight blue" (colour choices F and B), on tiles.
+//  Light mode = "Soft aqua", Dark mode = "Midnight blue", on tiles.
 //
 
 import SwiftUI
@@ -48,69 +48,69 @@ extension Color {
         })
     }
 
-    /// Accent for icons, links and selected states: deep green by day, yellow at night.
-    static let btPrimary = Color(light: Color(hex: 0x17694F), dark: Color(hex: 0xFFC94D))
+    /// Accent for icons, links and selected states: deep aqua by day, yellow at night.
+    static let btPrimary = Color(light: Color(hex: 0x12677D), dark: Color(hex: 0xFFC94D))
 
     /// Text and icons on top of `btPrimary`.
     static let btOnPrimary = Color(light: Color(hex: 0xFFFFFF), dark: Color(hex: 0x1B1410))
 
     /// Deep colour for hero cards (always with white text).
-    static let btPrimaryDark = Color(light: Color(hex: 0x17594A), dark: Color(hex: 0x2A4380))
+    static let btPrimaryDark = Color(light: Color(hex: 0x14566A), dark: Color(hex: 0x2A4380))
 
     /// Soft tint behind icons, chips and light info cards.
-    static let btCardTint = Color(light: Color(hex: 0xD6F4E4), dark: Color(hex: 0x304B8C))
+    static let btCardTint = Color(light: Color(hex: 0xD5EFF5), dark: Color(hex: 0x304B8C))
 
     /// Page background, top and bottom.
-    static let btBgTop = Color(light: Color(hex: 0xF1FCF6), dark: Color(hex: 0x1A2A52))
-    static let btBgBottom = Color(light: Color(hex: 0xE1F7EB), dark: Color(hex: 0x111C3A))
+    static let btBgTop = Color(light: Color(hex: 0xF3FBFD), dark: Color(hex: 0x1A2A52))
+    static let btBgBottom = Color(light: Color(hex: 0xE3F4F8), dark: Color(hex: 0x111C3A))
 
     /// Cards, rows, fields and sheets.
     static let btSurface = Color(light: Color(hex: 0xFFFFFF), dark: Color(hex: 0x24396E))
 
     /// The big tile at the top of a tab, with the mascot.
-    static let btTile = Color(light: Color(hex: 0xB4EBCF), dark: Color(hex: 0x2F4A8A))
+    static let btTile = Color(light: Color(hex: 0xB9E3EE), dark: Color(hex: 0x2F4A8A))
 
     /// Headings and body text.
-    static let btInk = Color(light: Color(hex: 0x123D30), dark: Color(hex: 0xF3F6FF))
+    static let btInk = Color(light: Color(hex: 0x0F3440), dark: Color(hex: 0xF3F6FF))
 
     /// Captions and footnotes.
-    static let btMuted = Color(light: Color(hex: 0x476F60), dark: Color(hex: 0xB9C6E8))
+    static let btMuted = Color(light: Color(hex: 0x4A6B76), dark: Color(hex: 0xB9C6E8))
 
     /// Trophies, streaks and the second accent.
-    static let btWarm = Color(light: Color(hex: 0xC94F2B), dark: Color(hex: 0xFFAE57))
+    static let btWarm = Color(light: Color(hex: 0xB55800), dark: Color(hex: 0xFFAE57))
 
     /// Text on the warm tint.
-    static let btWarmText = Color(light: Color(hex: 0x8F3A1C), dark: Color(hex: 0xFFD9A8))
-    static let btWarmTint = Color(light: Color(hex: 0xFFE3D8), dark: Color(hex: 0x4A3F66))
+    static let btWarmText = Color(light: Color(hex: 0x8A4300), dark: Color(hex: 0xFFD9A8))
+    static let btWarmTint = Color(light: Color(hex: 0xFFEBCF), dark: Color(hex: 0x4A3F66))
 
     /// Wrong answers and errors.
     static let btDanger = Color(light: Color(hex: 0xB53227), dark: Color(hex: 0xFFA196))
     static let btDangerTint = Color(light: Color(hex: 0xFFE1DC), dark: Color(hex: 0x5C2B4A))
 
     /// Thin outlines and card shadows.
-    static let btHairline = Color(light: Color(hex: 0x123D30).opacity(0.12), dark: Color(hex: 0xF3F6FF).opacity(0.12))
-    static let btShadow = Color(light: Color(hex: 0x0B3D2C).opacity(0.1), dark: Color(hex: 0x000000).opacity(0.3))
+    static let btHairline = Color(light: Color(hex: 0x0F3440).opacity(0.12), dark: Color(hex: 0xF3F6FF).opacity(0.12))
+    static let btShadow = Color(light: Color(hex: 0x0B3440).opacity(0.1), dark: Color(hex: 0x000000).opacity(0.3))
 
     /// Hero card gradient (top-leading → bottom-trailing).
-    static let btHeroStart = Color(light: Color(hex: 0x1F7A5E), dark: Color(hex: 0x3A5CAE))
-    static let btHeroEnd = Color(light: Color(hex: 0x115040), dark: Color(hex: 0x213468))
+    static let btHeroStart = Color(light: Color(hex: 0x1A7A94), dark: Color(hex: 0x3A5CAE))
+    static let btHeroEnd = Color(light: Color(hex: 0x0F4F63), dark: Color(hex: 0x213468))
 
     /// Lamplight behind the mascot.
-    static let btLamp = Color(light: Color(hex: 0xF9FFD0).opacity(0.9), dark: Color(hex: 0xFFD98A).opacity(0.5))
+    static let btLamp = Color(light: Color(hex: 0xFFF4C8).opacity(0.9), dark: Color(hex: 0xFFD98A).opacity(0.5))
 
     /// Main buttons and the Quick play tile, with their text.
-    static let btAction = Color(light: Color(hex: 0xBFE95A), dark: Color(hex: 0xFFC94D))
-    static let btActionInk = Color(light: Color(hex: 0x16301F), dark: Color(hex: 0x1B1410))
+    static let btAction = Color(light: Color(hex: 0xFFCB55), dark: Color(hex: 0xFFC94D))
+    static let btActionInk = Color(light: Color(hex: 0x1B1410), dark: Color(hex: 0x1B1410))
 
     /// The Create room and Join room tiles, with their text.
-    static let btCreate = Color(light: Color(hex: 0xFF8C6E), dark: Color(hex: 0xCF4836))
+    static let btCreate = Color(light: Color(hex: 0xF27B65), dark: Color(hex: 0xCF4836))
     static let btCreateInk = Color(light: Color(hex: 0x2B120A), dark: Color(hex: 0xFFFFFF))
-    static let btJoin = Color(light: Color(hex: 0x4CC3E6), dark: Color(hex: 0x3A9BD9))
+    static let btJoin = Color(light: Color(hex: 0x3FAED0), dark: Color(hex: 0x3A9BD9))
     static let btJoinInk = Color(light: Color(hex: 0x08222C), dark: Color(hex: 0x0A1626))
 
     /// Second button.
-    static let btButtonSoft = Color(light: Color(hex: 0x9BDFBE), dark: Color(hex: 0x4263B5))
-    static let btButtonSoftInk = Color(light: Color(hex: 0x0F3D2E), dark: Color(hex: 0xFFFFFF))
+    static let btButtonSoft = Color(light: Color(hex: 0x9DD5E3), dark: Color(hex: 0x4263B5))
+    static let btButtonSoftInk = Color(light: Color(hex: 0x0F3440), dark: Color(hex: 0xFFFFFF))
 }
 
 extension LinearGradient {
@@ -142,7 +142,7 @@ extension View {
 
 // MARK: - Page background
 
-/// Mint (Light) or midnight blue (Dark), used behind every screen.
+/// Aqua (Light) or midnight blue (Dark), used behind every screen.
 struct BrainTraceBackground: View {
     var body: some View {
         LinearGradient(
@@ -313,7 +313,7 @@ struct BTCard<Content: View>: View {
 /// The styles below use it; use `.btButtonFace(…)` for a label that only looks like a button.
 struct BTButtonFace: ViewModifier {
     enum Kind {
-        case primary        // lime by day, yellow at night
+        case primary        // yellow
         case secondary      // quieter
         case destructive    // light red
     }
