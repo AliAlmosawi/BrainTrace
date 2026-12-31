@@ -29,7 +29,7 @@ struct DashboardView: View {
                         profileButton
                         greetingSection
                     }
-                    .padding(.trailing, 140)      // the mascot's place
+                    .padding(.trailing, 164)      // the mascot's place
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {

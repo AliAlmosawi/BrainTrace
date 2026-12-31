@@ -34,12 +34,27 @@ struct BrainTraceApp: App {
         // Security: the debug provider (which uses a debug token) only in test builds;
         // release builds prove they are the real app with DeviceCheck.
         #if DEBUG
+        Self.keepDebugToken()
         let providerFactory: AppCheckProviderFactory = AppCheckDebugProviderFactory()
         #else
         let providerFactory: AppCheckProviderFactory = DeviceCheckProviderFactory()
         #endif
         AppCheck.setAppCheckProviderFactory(providerFactory)
       }
+
+    #if DEBUG
+    /// Xcode only passes the approved App Check token (from the shared scheme) when the app is
+    /// started with Run. It's remembered here, so opening the app from its icon works too;
+    /// otherwise Firebase would make up a new token and refuse the AI, rooms and sync.
+    private static func keepDebugToken() {
+        let name = "AppCheckDebugToken", key = "braintrace.appCheckDebugToken"
+        if let token = ProcessInfo.processInfo.environment[name], !token.isEmpty {
+            UserDefaults.standard.set(token, forKey: key)
+        } else if let token = UserDefaults.standard.string(forKey: key) {
+            setenv(name, token, 1)
+        }
+    }
+    #endif
     
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @State private var auth = AuthService()   // shared auth state for the whole app
