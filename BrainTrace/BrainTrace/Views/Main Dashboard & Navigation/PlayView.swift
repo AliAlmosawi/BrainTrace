@@ -185,11 +185,8 @@ struct PlayView: View {
         .navigationDestination(isPresented: $showCreateRoom) { CreateRoomView(showsCancel: false) }
         .navigationDestination(isPresented: $showQuizCreator) { QuizCreatorFlow() }   // Feature 12 · Ali Hubail
         .navigationDestination(item: $openTournament) { id in TournamentDetailView(id: id) }   // Feature 4
-        .navigationDestination(item: $practiceEntry) { entry in
-            // Pushed (not a full-screen cover) so the tab bar stays visible.
+        .fullScreenCover(item: $practiceEntry) { entry in
             PracticeFlowView(entry: entry)
-                .navigationBarBackButtonHidden(true)
-                .toolbar(.hidden, for: .navigationBar)
         }
         .fullScreenCover(item: $openRoom) { entry in
             if let uid = auth.user?.uid {

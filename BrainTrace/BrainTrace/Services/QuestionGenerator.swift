@@ -6,7 +6,8 @@
 //  Adapted from team code and fitted to this project:
 //    • Gemini (Firebase AI Logic) returns JSON that matches a schema.
 //    • QualityFilter drops broken or weak questions before anyone sees them.
-//    • Whatever passes is sent to the admin review queue (Feature 14) – never straight to players.
+//    • Whatever passes can be played in the host's own room (unranked, invite only). It never
+//      goes into the game's public questions.
 //  Levels use the app's 1–4 Difficulty scale (Easy, Medium, Hard, Expert).
 //
 
@@ -49,9 +50,6 @@ struct GeneratedQuestion: Identifiable {
 
     var correctAnswer: String { options.indices.contains(correctIndex) ? options[correctIndex] : "" }
 
-    var reviewQuestion: ReviewQuestion {
-        ReviewQuestion(text: text, options: options, correctIndex: correctIndex, explanation: explanation)
-    }
 }
 
 struct QualityReport {
@@ -248,7 +246,7 @@ enum QuestionGenerator {
 
 // MARK: - Quality filter
 
-/// Drops AI questions that are broken or weak. What passes still goes to admin review.
+/// Drops AI questions that are broken or weak. What passes can be played in the host's own room.
 enum QualityFilter {
     private static let banned = ["all of the above", "none of the above", "both a and b"]
 

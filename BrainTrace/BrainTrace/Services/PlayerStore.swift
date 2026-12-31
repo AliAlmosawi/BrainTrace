@@ -212,14 +212,14 @@ final class PlayerStore {
     var achievements: [Achievement] { ProgressCalculator.achievements(from: matches) }
     var unlockedAchievements: [Achievement] { achievements.filter(\.isUnlocked) }
 
-    /// Season points: XP from ranked matches only (practice is always unranked).
+    /// Season points: XP from ranked matches only (practice and players' own quizzes are unranked).
     func seasonPoints(from start: Date?, to end: Date? = nil) -> Int {
         Self.seasonPoints(in: matches, from: start, to: end)
     }
 
     static func seasonPoints(in records: [MatchRecord], from start: Date?, to end: Date? = nil) -> Int {
         records
-            .filter { $0.mode != .botPractice }
+            .filter(\.isRanked)
             .filter { record in start.map { record.date >= $0 } ?? true }
             .filter { record in end.map { record.date < $0 } ?? true }
             .reduce(0) { $0 + ProgressCalculator.experience(for: $1) }

@@ -117,7 +117,7 @@ struct EditTournamentView: View {
             Text("Difficulty")
         } footer: {
             if level.wrappedValue == nil {
-                Text("Currently levels \(minLevel)–\(maxLevel). Pick one to change it.")
+                Text("Currently \(Tournament.levelText(minLevel, maxLevel)). Pick one to change it.")
             }
         }
         .listRowBackground(Color.btSurface)

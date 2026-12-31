@@ -8,7 +8,7 @@
 //    • Reports  – numbers from the review queue (Feature 14): waiting, approved, rejected, top reasons.
 //    • Subjects – open or close a subject for new quiz rooms: appConfig/subjects = { closed: [String] }.
 //    • Players  – list players (from handles/) and suspend or reinstate them:
-//                 suspensions/{uid} = { handle, reason, note, by, createdAt }.
+//                 suspensions/{uid} = { handle, reason, note, by, createdAt, appeal, appealedAt }.
 //  A suspended player sees a "suspended" screen instead of the app until an admin reinstates them.
 //
 
@@ -52,10 +52,16 @@ struct Suspension {
     let reason: SuspensionReason
     let note: String
     let createdAt: Date
+    /// The player's message to the admins, if they think it's a mistake (one per suspension).
+    let appeal: String?
+
+    /// Keep in step with firestore.rules.
+    static let appealLimit = 300
 
     init(data: [String: Any]) {
         reason = SuspensionReason(rawValue: data["reason"] as? String ?? "") ?? .other
         note = data["note"] as? String ?? ""
+        appeal = (data["appeal"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         createdAt = (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
     }
 }
@@ -70,13 +76,14 @@ struct PlayerAccount: Identifiable {
 }
 
 enum AdminError: LocalizedError {
-    case notSignedIn, ownAccount
+    case notSignedIn, ownAccount, refused
     case other(String)
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "Log in to use admin tools."
         case .ownAccount: "You can't suspend your own account."
+        case .refused: "This account can't be suspended. Admins can't suspend other admins."
         case .other(let message): message
         }
     }
@@ -194,8 +201,28 @@ enum AdminService {
                 "createdAt": FieldValue.serverTimestamp()
             ])
         } catch {
+            // This admin can already read the player list, so a refusal here is about this
+            // account: the rules don't let one admin suspend another.
+            let nsError = error as NSError
+            if nsError.domain == FirestoreErrorDomain,
+               FirestoreErrorCode.Code(rawValue: nsError.code) == .permissionDenied {
+                throw AdminError.refused
+            }
             throw AdminError(error)
         }
+        // Suspended players leave the rankings (Feature 11). Their points are kept, and the
+        // row comes back once they're reinstated and open Rankings or finish a match.
+        try? await db.collection("leaderboard").document(player.id).delete()
+    }
+
+    /// A suspended player's own message to the admins. It's kept with the suspension,
+    /// so reinstating the player removes it too.
+    static func appeal(_ message: String) async throws {
+        let uid = try currentUserID()
+        try await suspensions.document(uid).updateData([
+            "appeal": message,
+            "appealedAt": FieldValue.serverTimestamp()
+        ])
     }
 
     static func reinstate(_ player: PlayerAccount) async throws {

@@ -112,10 +112,11 @@ struct ReviewQuestion: Identifiable, Hashable {
         return data
     }
 
-    /// Text, every option and the explanation are filled in.
+    /// Text and every option are filled in, and no two answers are the same.
     var isComplete: Bool {
         let blank = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return !blank(text) && !options.contains(where: blank) && options.indices.contains(correctIndex)
+        return !blank(text) && !options.contains(where: blank) && !options.hasRepeatedAnswer
+            && options.indices.contains(correctIndex)
     }
 }
 
@@ -136,6 +137,8 @@ struct ReviewItem: Identifiable {
     let decisionNote: String
     /// Reports only: the reported question's key in the game (nil on older reports).
     let questionKey: String?
+    /// Reports only: the player's quiz the question came from (nil = a question of the game).
+    let quizID: String?
 
     init?(id: String, data: [String: Any]) {
         guard let kind = ReviewKind(rawValue: data["kind"] as? String ?? ""),
@@ -156,6 +159,7 @@ struct ReviewItem: Identifiable {
         createdAt = (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
         decisionNote = data["decisionNote"] as? String ?? ""
         questionKey = data["questionKey"] as? String
+        quizID = data["quizID"] as? String
     }
 
     /// "Logic · Level 2 · Room BT7K2P"

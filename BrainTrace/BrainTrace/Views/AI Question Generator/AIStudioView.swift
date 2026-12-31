@@ -4,8 +4,9 @@
 //
 //  Feature 6 · AI Question Generator (Huzaifa).
 //  Pick a topic, subject, format, count and level range; Gemini writes the
-//  questions, the quality filter removes weak ones, and the player sends the
-//  rest to the admin review queue (Feature 14). Nothing reaches players unreviewed.
+//  questions, the quality filter removes weak ones, and the host plays the rest in
+//  their own room straight away. They stay in that room: they aren't added to the
+//  game's public questions, so no admin has to approve them, and the room is unranked.
 //
 
 import SwiftUI
@@ -24,12 +25,16 @@ struct AIStudioView: View {
     @State private var generatedTopic = ""
     @State private var errorMessage: String?
     @State private var showRemoved = false
-    @State private var isSending = false
-    @State private var sent = false
+    /// Off at first, so the host can play the questions without having seen the answers.
+    @State private var showAnswers = false
 
     private let letters = ["A", "B", "C", "D"]
 
-    init(subject: QuizSubject = .logic) {
+    /// The host chose to play these questions in the room they're setting up.
+    var onUse: (QuizDraft) -> Void
+
+    init(subject: QuizSubject = .logic, onUse: @escaping (QuizDraft) -> Void = { _ in }) {
+        self.onUse = onUse
         _subject = State(initialValue: subject)
         // Starts at the player's starting level from setup, kept inside 1–4.
         _level = State(initialValue: min(max(PlayerStore.shared.settings.startingLevel, 1), 4))
@@ -82,8 +87,8 @@ struct AIStudioView: View {
                 .font(.largeTitle).bold()
                 .foregroundStyle(Color.btInk)
             Text(report == nil
-                 ? "Pick a topic. The AI writes the questions and an admin checks them before anyone plays."
-                 : "Remove any you don't like, then send the rest to an admin.")
+                 ? "Pick a topic. The AI writes the questions and you can play them in your room straight away."
+                 : "Remove any you don't like, then play the rest in your room.")
                 .foregroundStyle(Color.btMuted)
         }
     }
@@ -207,44 +212,53 @@ struct AIStudioView: View {
             .tint(Color.btPrimary)
         }
 
+        Toggle(isOn: $showAnswers) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Show answers").bold()
+                    .foregroundStyle(Color.btInk)
+                Text("Leave this off if you're playing too. AI can make mistakes, so turn it on to check them.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.btMuted)
+            }
+        }
+        .tint(Color.btPrimary)
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.btSurface))
+
         ForEach(Array(report.kept.enumerated()), id: \.element.id) { index, question in
             questionCard(question, number: index + 1)
         }
 
         if let errorMessage { BTErrorText(message: errorMessage) }
 
-        if sent {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Sent for review", systemImage: "checkmark.seal.fill")
-                    .font(.headline)
-                    .foregroundStyle(Color.btPrimary)
-                Text("An admin will check these questions before anyone plays them.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.btMuted)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.btCardTint))
-
-            Button("Done") { dismiss() }
-                .buttonStyle(BTPrimaryButtonStyle())
-            Button("Make more questions") { startOver() }
-                .buttonStyle(BTSecondaryButtonStyle())
-        } else {
-            Button {
-                send(report.kept)
-            } label: {
-                if isSending { ProgressView().tint(.white) }
-                else { Text("Send \(report.kept.count) for review") }
-            }
-            .buttonStyle(BTPrimaryButtonStyle())
-            .disabled(isSending || report.kept.isEmpty)
-            .opacity(report.kept.isEmpty ? 0.5 : 1)
-
-            Button("Start over") { startOver() }
-                .buttonStyle(BTSecondaryButtonStyle())
-                .disabled(isSending)
+        let enough = report.kept.count >= QuizDraft.minimumQuestions
+        Button("Use \(report.kept.count) in this room") {
+            onUse(roomQuiz(report.kept))
+            dismiss()
         }
+        .buttonStyle(BTPrimaryButtonStyle())
+        .disabled(!enough)
+        .opacity(enough ? 1 : 0.5)
+        Text(enough ? "Only your room gets these questions, and it's unranked."
+                    : "A room needs at least \(QuizDraft.minimumQuestions) questions.")
+            .font(.footnote)
+            .foregroundStyle(Color.btMuted)
+
+        Button("Start over") { startOver() }
+            .buttonStyle(BTSecondaryButtonStyle())
+    }
+
+    /// The questions as a quiz the room can play. It isn't saved in My quizzes.
+    private func roomQuiz(_ questions: [GeneratedQuestion]) -> QuizDraft {
+        var quiz = QuizDraft()
+        quiz.title = "AI: " + generatedTopic
+        quiz.subject = subject.rawValue
+        quiz.level = questions.first?.level ?? level
+        quiz.questions = questions.map {
+            QuizQuestionDraft(text: $0.text, options: $0.options, correctIndex: $0.correctIndex,
+                              explanation: $0.explanation)
+        }
+        return quiz
     }
 
     private func questionCard(_ question: GeneratedQuestion, number: Int) -> some View {
@@ -254,20 +268,18 @@ struct AIStudioView: View {
                     .font(.footnote.bold())
                     .foregroundStyle(Color.btPrimary)
                 Spacer()
-                if !sent {
-                    Button(role: .destructive) {
-                        remove(question)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .accessibilityLabel("Remove question \(number)")
+                Button(role: .destructive) {
+                    remove(question)
+                } label: {
+                    Image(systemName: "trash")
                 }
+                .accessibilityLabel("Remove question \(number)")
             }
             Text(question.text)
                 .font(.headline)
                 .foregroundStyle(Color.btInk)
             ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                let correct = index == question.correctIndex
+                let correct = showAnswers && index == question.correctIndex
                 HStack(spacing: 8) {
                     Text(index < letters.count ? letters[index] : "?").font(.footnote.bold())
                     Text(option).font(.footnote)
@@ -281,10 +293,12 @@ struct AIStudioView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(correct ? .isSelected : [])
             }
-            Text(question.explanation)
-                .font(.footnote)
-                .foregroundStyle(Color.btMuted)
-            if let hint = question.hints.first {
+            if showAnswers {
+                Text(question.explanation)
+                    .font(.footnote)
+                    .foregroundStyle(Color.btMuted)
+            }
+            if showAnswers, let hint = question.hints.first {
                 Label(hint, systemImage: "lightbulb")
                     .font(.footnote)
                     .foregroundStyle(Color.btMuted)
@@ -327,7 +341,7 @@ struct AIStudioView: View {
             do {
                 let result = try await QuestionGenerator.generate(request)
                 generatedTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-                sent = false
+                showAnswers = false
                 report = result
             } catch {
                 errorMessage = error.localizedDescription
@@ -340,23 +354,9 @@ struct AIStudioView: View {
         report?.kept.removeAll { $0.id == question.id }
     }
 
-    private func send(_ questions: [GeneratedQuestion]) {
-        isSending = true
-        errorMessage = nil
-        Task {
-            do {
-                try await ReviewService.submitGenerated(questions, topic: generatedTopic, subject: subject)
-                sent = true
-            } catch {
-                errorMessage = ReviewError(error).localizedDescription
-            }
-            isSending = false
-        }
-    }
-
     private func startOver() {
         report = nil
-        sent = false
+        showAnswers = false
         errorMessage = nil
         showRemoved = false
     }

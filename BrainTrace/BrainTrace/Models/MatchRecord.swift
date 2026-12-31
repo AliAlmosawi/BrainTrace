@@ -45,6 +45,13 @@ struct MatchRecord: Identifiable, Codable, Hashable {
     /// (a room tie, or "Keep the tie" in the tie-breaker). Counts as a win.
     var sharedFirst: Bool? = nil
 
+    /// true for a room that played someone's own quiz: the author knows the answers,
+    /// so like practice it gives no season points and no win.
+    var unranked: Bool? = nil
+
+    /// Counts for season points and the rankings.
+    var isRanked: Bool { mode != .botPractice && unranked != true }
+
     var wentToTieBreaker: Bool { tieBreakerWon != nil }
 
     /// Share of questions answered correctly, 0.0 – 1.0.

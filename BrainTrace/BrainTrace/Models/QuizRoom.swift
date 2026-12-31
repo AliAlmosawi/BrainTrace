@@ -141,6 +141,17 @@ struct QuizRoom {
     let status: RoomStatus
     let questions: [RoomQuestion]
     let players: [RoomPlayer]   // host first, then in the order they joined
+    let createdAt: Date?
+    let startedAt: Date?
+    /// The review item of the player's quiz being played (Feature 12), so reports can reach it.
+    let quizID: String?
+
+    /// How long new players can join after the room is created. Only joining stops:
+    /// players already inside stay, and the match itself has no such limit.
+    /// Keep in step with the 5 minutes in firestore.rules.
+    static let joinWindow: TimeInterval = 5 * 60
+    /// The match has to start within this time, so a forgotten lobby doesn't stay open forever.
+    static let lobbyWindow: TimeInterval = 15 * 60
 
     init?(code: String, data: [String: Any]) {
         guard let hostID = data["hostID"] as? String,
@@ -154,6 +165,9 @@ struct QuizRoom {
         capacity = data["capacity"] as? Int ?? 4
         inviteOnly = data["inviteOnly"] as? Bool ?? true
         secondsPerQuestion = data["secondsPerQuestion"] as? Int ?? 30
+        createdAt = (data["createdAt"] as? Timestamp)?.dateValue()
+        startedAt = (data["startedAt"] as? Timestamp)?.dateValue()
+        quizID = (data["quizID"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         quizTitle = (data["quizTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 }
 
         let rawQuestions = data["questions"] as? [[String: Any]] ?? []
@@ -168,12 +182,41 @@ struct QuizRoom {
 
     var readyCount: Int { players.filter(\.ready).count }
     var isFull: Bool { players.count >= capacity }
-    var everyoneFinished: Bool { !players.isEmpty && players.allSatisfy(\.finished) }
 
-    /// Room setup line, e.g. "Logic · 5 questions · Up to level 4".
+    /// When the invite code stops working.
+    var codeClosesAt: Date? { createdAt?.addingTimeInterval(Self.joinWindow) }
+    var isCodeOpen: Bool { codeClosesAt.map { $0 > Date() } ?? true }
+
+    /// When an unstarted lobby closes by itself.
+    var lobbyClosesAt: Date? { createdAt?.addingTimeInterval(Self.lobbyWindow) }
+    /// The host never started the match in time.
+    var isLobbyExpired: Bool {
+        status != .playing && startedAt == nil && (lobbyClosesAt.map { $0 <= Date() } ?? false)
+    }
+
+    /// The latest anyone can still be playing: every question's time, 30 seconds to read each
+    /// answer, and a minute to spare. Each phone hands in its own answers at this moment.
+    var matchEndsAt: Date? {
+        startedAt?.addingTimeInterval(Double(questions.count * (secondsPerQuestion + 30) + 60))
+    }
+    /// A few seconds later, so answers handed in at the last moment can arrive.
+    var resultsDueAt: Date? { matchEndsAt?.addingTimeInterval(10) }
+    /// Players who are still "playing" now have closed the app or lost their connection.
+    var isTimeUp: Bool { resultsDueAt.map { $0 <= Date() } ?? false }
+
+    var everyoneFinished: Bool { !players.isEmpty && (players.allSatisfy(\.finished) || isTimeUp) }
+
+    /// AI questions made for this room only. They aren't in the game or in anyone's quizzes,
+    /// so there's nothing an admin could correct.
+    var isAIQuiz: Bool { quizTitle != nil && quizID == nil }
+
+    /// A player's own quiz gives no season points and no win (the author knows the answers).
+    var isUnranked: Bool { quizTitle != nil }
+
+    /// Room setup line, e.g. "Logic · 5 questions · Up to Expert".
     var summary: String {
-        if let quizTitle { return "\(quizTitle) · \(subject.rawValue) · \(questions.count) questions" }
-        return "\(subject.rawValue) · \(questions.count) questions · Up to level \(ceiling)"
+        if let quizTitle { return "\(quizTitle) · \(subject.rawValue) · \(questions.count) questions · Unranked" }
+        return "\(subject.rawValue) · \(questions.count) questions · Up to \(Difficulty(rawValue: ceiling)?.title ?? "Expert")"
     }
 
     /// Final places. Equal scores share a place.

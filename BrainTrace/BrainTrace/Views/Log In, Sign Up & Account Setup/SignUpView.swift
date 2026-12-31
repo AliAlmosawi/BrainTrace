@@ -14,16 +14,23 @@ struct SignUpView: View {
     /// Opened from Log in's "New here?" link: going to Log in again just goes back.
     var openedFromLogin = false
     @State private var email = ""       // only lives while this page is open
+    @State private var confirmEmail = ""   // a typo would send password resets to someone else
     @State private var password = ""    // never stored; sent only to Firebase
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showIdentity = false
     @State private var failedAttempts = 0   // drives the shake animation
     @FocusState private var emailFocused: Bool
+    @FocusState private var confirmEmailFocused: Bool
     @State private var passwordFocused = false
 
     /// The account was made and the player came back from profile setup.
     private var accountCreated: Bool { auth.isSignedIn && auth.needsOnboarding }
+
+    private var emailsMatch: Bool {
+        let clean = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return clean(email) == clean(confirmEmail)
+    }
 
     private var passwordLongEnough: Bool { password.count >= 8 }
 
@@ -58,8 +65,24 @@ struct SignUpView: View {
                                     .autocorrectionDisabled()
                                     .focused($emailFocused)
                                     .submitLabel(.next)
+                                    .onSubmit { confirmEmailFocused = true }   // Return → confirm email
+                                    .btTextFieldStyle()
+                            }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Confirm email").font(.subheadline).bold()
+                                    .foregroundStyle(Color.btInk)
+                                TextField("Type your email again", text: $confirmEmail)
+                                    .keyboardType(.emailAddress)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($confirmEmailFocused)
+                                    .submitLabel(.next)
                                     .onSubmit { passwordFocused = true }   // Return → password
                                     .btTextFieldStyle()
+                                if !confirmEmail.isEmpty && !confirmEmailFocused && !emailsMatch {
+                                    BTErrorText(message: "Emails do not match")
+                                }
                             }
 
                             VStack(alignment: .leading, spacing: 8) {
@@ -77,9 +100,6 @@ struct SignUpView: View {
                                     .font(.footnote)
                                     .foregroundStyle(passwordLongEnough ? Color.btPrimary : Color.btMuted)
                                     .animation(.snappy, value: passwordLongEnough)
-                                if let errorMessage {
-                                    BTErrorText(message: errorMessage)
-                                }
                             }
                         }
                         .btShake(failedAttempts)
@@ -103,6 +123,11 @@ struct SignUpView: View {
                 }
 
                 VStack(spacing: 12) {
+                    // Above the buttons, so the keyboard and the buttons never hide it.
+                    if let errorMessage {
+                        BTErrorText(message: errorMessage)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Button {
                         createAccount()
                     } label: {
@@ -133,6 +158,7 @@ struct SignUpView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: email) { errorMessage = nil }
+        .onChange(of: confirmEmail) { errorMessage = nil }
         .onChange(of: password) { errorMessage = nil }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -148,6 +174,11 @@ struct SignUpView: View {
         // Account already created (user came back from setup) — just continue.
         if accountCreated {
             showIdentity = true
+            return
+        }
+        guard emailsMatch else {
+            errorMessage = "Your emails do not match. Password resets are sent there, so check both."
+            failedAttempts += 1
             return
         }
         errorMessage = nil

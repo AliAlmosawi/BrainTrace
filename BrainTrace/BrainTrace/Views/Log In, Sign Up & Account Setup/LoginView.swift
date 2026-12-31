@@ -82,9 +82,6 @@ struct LoginView: View {
                                     .textContentType(.password)
                                     .submitLabel(.go)
                                     .onSubmit { if !isLoading { logIn() } }   // Return → log in
-                                if let errorMessage {
-                                    BTErrorText(message: errorMessage)
-                                }
                             }
                         }
                         .btShake(failedAttempts)
@@ -106,6 +103,11 @@ struct LoginView: View {
                 }
 
                 VStack(spacing: 12) {
+                    // Above the buttons, so the keyboard and the buttons never hide it.
+                    if let errorMessage {
+                        BTErrorText(message: errorMessage)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Button {
                         logIn()
                     } label: {

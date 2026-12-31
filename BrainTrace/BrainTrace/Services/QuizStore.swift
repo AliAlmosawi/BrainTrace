@@ -116,17 +116,35 @@ final class QuizStore {
     func refreshReviews() async {
         guard let decisions = try? await ReviewService.quizDecisions() else { return }
         for index in quizzes.indices {
-            guard quizzes[index].status == .pending,
-                  let decision = decisions[quizzes[index].id] else { continue }
+            guard let decision = decisions[quizzes[index].id] else { continue }
+            // Already approved: an admin may have corrected a question after a report.
+            if quizzes[index].status == .approved, decision.status == .approved {
+                quizzes[index].applyCorrections(decision.questions)
+            }
+            guard quizzes[index].status == .pending else { continue }
+            if decision.status != .open { quizzes[index].applyCorrections(decision.questions) }
             switch decision.status {
             case .approved:
                 quizzes[index].status = .approved
             case .rejected:
                 quizzes[index].status = .rejected
-                quizzes[index].reviewNote = decision.note
+                quizzes[index].reviewNote = decision.decisionNote
             case .open:
                 break
             }
+        }
+    }
+}
+
+private extension QuizDraft {
+    /// Takes over what an admin changed. Admins can edit questions but not add, remove or reorder them.
+    mutating func applyCorrections(_ reviewed: [ReviewQuestion]) {
+        guard reviewed.count == questions.count else { return }
+        for (index, question) in reviewed.enumerated() {
+            questions[index].text = question.text
+            questions[index].options = question.options
+            questions[index].correctIndex = question.correctIndex
+            questions[index].explanation = question.explanation
         }
     }
 }

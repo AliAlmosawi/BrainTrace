@@ -148,7 +148,8 @@ final class QuestionPool {
 
     /// Writes the approved questions of a review item to questionBank.
     /// Reports: the corrected question replaces the reported one.
-    /// AI Generator batches: every question is added for its subject.
+    /// AI Generator batches (sent before 31 Dec 2026; AI questions now stay in the host's room):
+    /// every question is added for its subject.
     /// Quiz Creator quizzes stay with their author (Feature 12 shares them).
     static func publish(_ item: ReviewItem, questions: [ReviewQuestion], decidedBy uid: String) async throws {
         guard FirebaseApp.app() != nil else { return }

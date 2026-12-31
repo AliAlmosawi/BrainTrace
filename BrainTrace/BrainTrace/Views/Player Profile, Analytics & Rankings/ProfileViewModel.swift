@@ -170,7 +170,7 @@ final class ProfileViewModel {
 
     var footnote: String {
         audience == .global
-            ? "Ranked matches and tournaments earn season points. Practice is always unranked. Equal points share the same place."
+            ? "Ranked matches and tournaments earn season points. Practice and own quizzes are unranked. Equal points share the same place."
               + (LeaderboardFeed.shared.isLive ? " Shows every Brain Trace player."
                                                : " Offline: showing accounts that have played on this device.")
             : "You and the friends you added. Their points come from the online rankings. Equal points share the same place."

@@ -21,7 +21,6 @@ struct ReviewDraftView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var confirm: ReviewStatus?
-    @State private var edited = false
 
     private let letters = ["A", "B", "C", "D", "E", "F"]
 
@@ -32,6 +31,9 @@ struct ReviewDraftView: View {
 
     private var isReport: Bool { item.kind == .report }
     private var allComplete: Bool { !questions.isEmpty && questions.allSatisfy(\.isComplete) }
+    private var edited: Bool { questions != item.questions }
+    /// A report can only be marked as fixed once something was changed.
+    private var canApprove: Bool { allComplete && (!isReport || edited) }
     private var hasNote: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
@@ -65,7 +67,6 @@ struct ReviewDraftView: View {
             ReviewQuestionEditor(question: question) { updated in
                 if let index = questions.firstIndex(where: { $0.id == updated.id }) {
                     questions[index] = updated
-                    edited = true
                 }
                 editing = nil
             } onCancel: {
@@ -154,7 +155,7 @@ struct ReviewDraftView: View {
                     .foregroundStyle(Color.btMuted)
             }
             if !question.isComplete {
-                BTErrorText(message: "Fill in the question and every answer before approving.")
+                BTErrorText(message: "Fill in the question and every answer, and make sure no two answers are the same.")
             }
         }
         .padding(16)
@@ -188,8 +189,8 @@ struct ReviewDraftView: View {
                 else { Text(isReport ? "Mark as fixed" : "Approve quiz") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
-            .disabled(isSaving || !allComplete)
-            .opacity(allComplete ? 1 : 0.5)
+            .disabled(isSaving || !canApprove)
+            .opacity(canApprove ? 1 : 0.5)
 
             Button(isReport ? "Dismiss report" : "Send back for changes") {
                 confirm = .rejected
@@ -199,7 +200,8 @@ struct ReviewDraftView: View {
             .opacity(!isReport && !hasNote ? 0.5 : 1)
 
             Text(isReport
-                 ? "Dismiss if the question is fine as it is."
+                 ? (edited ? "" : "Edit the question to mark it as fixed. ") + "Dismiss if the question is fine as it is."
+                    + (item.quizID == nil ? "" : " This one is from a player's quiz, so the correction goes to that quiz.")
                  : "Approved quizzes can be shared and played. Sent-back quizzes return to the author with your note.")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)

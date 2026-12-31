@@ -24,7 +24,7 @@ enum TournamentError: LocalizedError {
     case closed, full, locked
     case capacityTooLow(Int)
     case invalidQuestion(String)
-    case noPlayers, noQuestions, alreadyStarted
+    case notEnoughPlayers, noQuestions, alreadyStarted
 
     var errorDescription: String? {
         switch self {
@@ -35,7 +35,7 @@ enum TournamentError: LocalizedError {
             joined > 0 ? "\(joined) learners have already joined, so places can't go below that."
                        : "There must be at least 1 place."
         case .invalidQuestion(let reason): reason
-        case .noPlayers: "No one has joined yet, so there's no one to draw into groups."
+        case .notEnoughPlayers: "At least \(Tournament.minimumPlayers) players have to join before it can start."
         case .noQuestions: "Add at least one question before starting."
         case .alreadyStarted: "The groups have already been drawn."
         }
@@ -226,6 +226,9 @@ final class TournamentStore {
     }
 
     func submit(_ response: QuestionResponse, for question: TournamentQuestion, in tournamentID: UUID, round: Int) {
+        // Too late: the round has closed (1 second of grace for the answer handed in at the bell).
+        guard let open = tournament(tournamentID)?.rounds.first(where: { $0.number == round }),
+              !open.isClosed, Date() <= open.closesAt.addingTimeInterval(1) else { return }
         updateMyRound(tournamentID, round) { play in
             if play.responses[question.id] == nil { play.responses[question.id] = response }
         }
@@ -389,7 +392,7 @@ final class TournamentStore {
         guard !tournaments[i].hasStarted else { throw TournamentError.alreadyStarted }
         guard !tournaments[i].questions.isEmpty else { throw TournamentError.noQuestions }
         let ids = joinedPlayerIDs(in: tournaments[i])
-        guard !ids.isEmpty else { throw TournamentError.noPlayers }
+        guard ids.count >= Tournament.minimumPlayers else { throw TournamentError.notEnoughPlayers }
 
         let now = Date()
         if tournaments[i].startsAt > now { tournaments[i].startsAt = now }   // starting early closes joining
@@ -438,12 +441,17 @@ final class TournamentStore {
         save(tournament.id)
     }
 
-    /// Run every second on the admin's phone while a tournament screen is open: starts
-    /// at the scheduled time and closes each round when time is up or everyone is done.
+    /// Run every second while the app is open on an admin's phone: starts at the scheduled
+    /// time and closes each round when time is up or everyone is done.
+    /// The admin who made the tournament goes first. Other admins only step in 5 seconds later,
+    /// so two phones never draw different groups at the same moment.
     func autoAdvance(_ tournament: Tournament, now: Date = Date()) {
         guard let t = self.tournament(tournament.id), !t.isCancelled, !t.isComplete else { return }
+        let isMine = t.createdByID.isEmpty || t.createdByID == currentUserID
+        let lag: TimeInterval = isMine ? 0 : 5
         if !t.hasStarted {
-            if t.currentPhase == .live, !t.questions.isEmpty, !joinedPlayerIDs(in: t).isEmpty {
+            if t.currentPhase == .live, now >= t.startsAt.addingTimeInterval(lag), !t.questions.isEmpty,
+               joinedPlayerIDs(in: t).count >= Tournament.minimumPlayers {
                 try? startTournament(t)
             }
             return
@@ -453,7 +461,7 @@ final class TournamentStore {
         let mustPlay = round.groups.filter { !$0.isBye }.flatMap(\.playerIDs)
         let required = mustPlay.isEmpty ? round.playerIDs : mustPlay
         let everyoneDone = required.allSatisfy { score(of: $0, in: round, of: t).isFinished }
-        if now >= round.closesAt || everyoneDone { closeRound(t) }
+        if now >= round.closesAt.addingTimeInterval(lag) || (isMine && everyoneDone) { closeRound(t) }
     }
 
     func autoAdvanceAll(now: Date = Date()) {
@@ -740,6 +748,7 @@ final class TournamentStore {
             guard let newCorrect = kept.firstIndex(where: { $0.0 == q.correctIndex }) else {
                 throw TournamentError.invalidQuestion("Mark a correct answer that has text.")
             }
+            guard !kept.map(\.1).hasRepeatedAnswer else { throw TournamentError.invalidQuestion("Two answers are the same.") }
             q.options = kept.map(\.1)
             q.correctIndex = newCorrect
         case .multiSelect:
@@ -747,6 +756,7 @@ final class TournamentStore {
             guard kept.count >= 2 else { throw TournamentError.invalidQuestion("Add at least two answer options.") }
             let correct = kept.indices.filter { q.correctIndices.contains(kept[$0].0) }
             guard !correct.isEmpty else { throw TournamentError.invalidQuestion("Tick at least one correct answer.") }
+            guard !kept.map(\.1).hasRepeatedAnswer else { throw TournamentError.invalidQuestion("Two answers are the same.") }
             q.options = kept.map(\.1)
             q.correctIndices = correct
         case .fillBlank:
@@ -1088,7 +1098,7 @@ final class TournamentStore {
         let nsError = error as NSError
         if nsError.domain == FirestoreErrorDomain,
            FirestoreErrorCode.Code(rawValue: nsError.code) == .permissionDenied {
-            syncError = "Tournaments aren't shared online yet. Add the \"tournaments\" rules in the Firebase console."
+            syncError = "Tournaments can't be updated right now. You're seeing what's saved on this phone."
         } else {
             syncError = "Offline: showing tournaments saved on this phone."
         }

@@ -26,8 +26,8 @@ struct RankingRulesView: View {
     private let rules: [(title: String, body: String, highlighted: Bool)] = [
         ("Ranked matches earn season points",
          "Ranked match points contribute to your season standing.", false),
-        ("Practice is always unranked",
-         "Practice and guided practice give you room to learn. It does not change your ranking or season points.", true),
+        ("Practice and own quizzes are unranked",
+         "Practice, guided practice and rooms that play someone's own quiz don't change your ranking or season points.", true),
         ("Equal points share a place",
          "Learners with the same points receive the same rank. A tie does not mean you need to play again.", false),
         ("Choose who and when",

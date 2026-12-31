@@ -65,7 +65,8 @@ struct PlaySessionView: View {
 
     private func back() {
         switch stage {
-        case .question, .feedback: showExit = true
+        case .question, .feedback:
+            if tournament?.isCancelled == true { dismiss() } else { showExit = true }
         case .overview: dismiss()
         }
     }
@@ -74,6 +75,10 @@ struct PlaySessionView: View {
 
     @ViewBuilder
     private func content(_ t: Tournament) -> some View {
+        if t.isCancelled {
+            stopped(icon: "xmark.circle", title: "This tournament was cancelled",
+                    text: "The organiser cancelled it, so no scores will be recorded.")
+        } else {
         switch stage {
         case .question(let number):
             if let round = openRound(t, number), let q = currentQuestion(t, round) {
@@ -101,6 +106,19 @@ struct PlaySessionView: View {
         case .overview:
             overview(t)
         }
+        }
+    }
+
+    /// The tournament can't go on: what happened, and a way out.
+    private func stopped(icon: String, title: String, text: String) -> some View {
+        VStack(spacing: 16) {
+            message(icon: icon, title: title, text: text)
+            Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
+            Spacer()
+        }
+        .btReadableWidth()
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
     }
 
     private func openRound(_ t: Tournament, _ number: Int) -> TournamentRound? {
@@ -114,7 +132,7 @@ struct PlaySessionView: View {
     }
 
     private func play(_ t: Tournament, _ round: TournamentRound) {
-        guard let q = currentQuestion(t, round) else { return }
+        guard Date() < round.closesAt, let q = currentQuestion(t, round) else { return }
         let answered = store.roundPlay(in: t.id, round: round.number).responses[q.id] != nil
         stage = answered ? .feedback(round: round.number) : .question(round: round.number)
     }
@@ -127,7 +145,8 @@ struct PlaySessionView: View {
 
     private func next(_ t: Tournament, _ round: TournamentRound) {
         let finished = store.advance(in: t.id, round: round.number, questionCount: round.questionIDs.count)
-        stage = finished ? .overview : .question(round: round.number)
+        // Out of time: no more questions this round.
+        stage = finished || Date() >= round.closesAt ? .overview : .question(round: round.number)
     }
 
     // MARK: Overview (driven by the shared bracket)
@@ -158,6 +177,11 @@ struct PlaySessionView: View {
             bracketButton
             Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
 
+        case .waitingForDraw where t.neverStarted(at: now):
+            message(icon: "clock.badge.xmark", title: "This tournament didn't start",
+                    text: "It needs at least \(Tournament.minimumPlayers) players and an organiser to start it. No scores were recorded.")
+            Button("Done") { dismiss() }.buttonStyle(BTButtonStyle())
+
         case .waitingForDraw:
             LobbyStage(tournament: t, others: store.otherPlayers(in: t), now: now,
                        onLeave: { showLeave = true })
@@ -173,6 +197,12 @@ struct PlaySessionView: View {
                        headline: "\(t.roundName(round)) starts in \(clockText(Int(round.startedAt.timeIntervalSince(now).rounded(.up))))",
                        detail: round.number == 1 ? "You've been drawn into a group. Get ready!"
                                                  : "Here's your next group.")
+            miniBracket(t)
+
+        case .playing(let round, let group) where now >= round.closesAt:
+            message(icon: "clock", title: "Time's up · \(t.roundName(round))",
+                    text: "The answers you gave count. The next step appears when the organiser's app closes the round.")
+            GroupCard(tournament: t, round: round, group: group, title: "Your group")
             miniBracket(t)
 
         case .playing(let round, let group):
@@ -209,7 +239,8 @@ struct PlaySessionView: View {
                 .onAppear { TournamentHistory.recordIfFinished(t, store: store, player: player) }
 
         case .finished(let place):
-            FinalResultsStage(tournament: t, standings: store.standings(for: t), yourPlace: place)
+            FinalResultsStage(tournament: t, standings: store.standings(for: t), yourPlace: place,
+                              isChampion: t.championID != nil && t.championID == store.currentUserID)
             bracketButton
             Button("Back to tournament") { dismiss() }.buttonStyle(BTButtonStyle())
                 .onAppear { TournamentHistory.recordIfFinished(t, store: store, player: player) }
@@ -363,7 +394,7 @@ private struct LobbyStage: View {
     let now: Date
     let onLeave: () -> Void
 
-    @State private var isReady = false
+    private var enoughPlayers: Bool { others.count + 1 >= Tournament.minimumPlayers }
 
     private var remaining: Int {
         max(0, Int(tournament.startsAt.timeIntervalSince(now).rounded(.up)))
@@ -381,18 +412,20 @@ private struct LobbyStage: View {
                         .btFont(size: 10, weight: .bold)
                         .foregroundColor(.btTealText)
                 }
-                Text(remaining > 0 ? clockText(remaining) : "Drawing groups…")
+                Text(remaining > 0 ? clockText(remaining) : enoughPlayers ? "Drawing groups…" : "Not enough players")
                     .font(.system(size: remaining > 0 ? 44 : 30, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(.btInk)
                 Text(remaining > 0 ? "Until the draw · Starts at \(tournament.startTimeText)"
-                                   : "The host is drawing random groups. Stay here.")
+                                   : enoughPlayers ? "The host is drawing random groups. Stay here."
+                                   : "At least \(Tournament.minimumPlayers) players are needed to start.")
                     .btFont(size: 13)
                     .foregroundColor(.btInk)
-                Text(isReady ? "You're ready. Stay here for the start."
-                             : "Tap the button below when you're set.")
-                    .btFont(size: 12)
-                    .foregroundColor(.btTealText)
+                if enoughPlayers {
+                    Text("You're in. It starts by itself, so stay here.")
+                        .btFont(size: 12)
+                        .foregroundColor(.btTealText)
+                }
             }
             .btCard(fill: .btMintFill)
 
@@ -413,9 +446,9 @@ private struct LobbyStage: View {
             .btCard()
 
             VStack(spacing: 14) {
-                lobbyRow(name: "You", detail: "Levels \(tournament.minLevel)–\(tournament.maxLevel)", ready: isReady)
+                lobbyRow(name: "You", detail: tournament.levelText)
                 ForEach(others, id: \.self) { name in
-                    lobbyRow(name: name, detail: "Joined", ready: nil)
+                    lobbyRow(name: name, detail: "Joined")
                 }
                 if others.isEmpty {
                     Text("No one else has joined yet")
@@ -426,11 +459,6 @@ private struct LobbyStage: View {
             }
             .btCard()
 
-            Button { isReady.toggle() } label: {
-                Text(isReady ? "✓ You're ready" : "I'm ready")
-            }
-            .buttonStyle(BTButtonStyle())
-
             Button("Leave tournament", action: onLeave)
                 .btFont(size: 14, weight: .medium)
                 .foregroundColor(.btTealText)
@@ -438,7 +466,7 @@ private struct LobbyStage: View {
         }
     }
 
-    private func lobbyRow(name: String, detail: String?, ready: Bool?) -> some View {
+    private func lobbyRow(name: String, detail: String?) -> some View {
         HStack(spacing: 12) {
             InitialsAvatar(name: name)
             VStack(alignment: .leading, spacing: 2) {
@@ -452,11 +480,6 @@ private struct LobbyStage: View {
                 }
             }
             Spacer()
-            if let ready {
-                Text(ready ? "Ready" : "Not ready")
-                    .btFont(size: 13, weight: .medium)
-                    .foregroundColor(ready ? .btTealText : .btMuted)
-            }
         }
     }
 }
@@ -541,7 +564,8 @@ private struct QuestionStage: View {
         }
         .onAppear {
             now = Date()
-            deadline = startedAt().addingTimeInterval(Double(tournament.secondsPerQuestion))
+            // Never past the end of the round.
+            deadline = min(startedAt().addingTimeInterval(Double(tournament.secondsPerQuestion)), round.closesAt)
         }
         .task {
             while !Task.isCancelled && !submitted {
@@ -658,18 +682,25 @@ private struct FinalResultsStage: View {
     let tournament: Tournament
     let standings: [Standing]
     let yourPlace: Int
+    /// You won the final (being first in a tournament that ended early isn't a win).
+    let isChampion: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if yourPlace == 1 {
+            if isChampion {
                 ChampionHero(tournament: tournament)
             }
 
             BadgePill(text: "FINAL STANDINGS", style: .mint)
+            if tournament.championID == nil {
+                Text("The organiser ended this tournament before the final, so there's no champion.")
+                    .btFont(size: 13)
+                    .foregroundColor(.btMuted)
+            }
 
             PodiumView(standings: standings)
 
-            if yourPlace != 1, let you = standings.first(where: \.isYou) {
+            if !isChampion, let you = standings.first(where: \.isYou) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(you.resultText)
                         .btFont(size: 20, weight: .semibold)
@@ -684,8 +715,8 @@ private struct FinalResultsStage: View {
             StandingsList(standings: standings)
         }
         // A6: celebrate a tournament win.
-        .confetti(trigger: yourPlace == 1)
-        .onAppear { if yourPlace == 1 { GameEffects.celebrate() } }
+        .confetti(trigger: isChampion)
+        .onAppear { if isChampion { GameEffects.celebrate() } }
     }
 }
 
@@ -708,7 +739,7 @@ struct PodiumView: View {
     private func step(_ standing: Standing?, height: CGFloat, medal: String) -> some View {
         VStack(spacing: 6) {
             if let standing {
-                if medal == "1" {
+                if medal == "1" && standing.resultText == "Champion" {
                     Image(systemName: "crown.fill").foregroundColor(.btWarm)
                 }
                 InitialsAvatar(name: standing.name)

@@ -112,7 +112,7 @@ struct TournamentDetailView: View {
             }
             Button("Keep playing", role: .cancel) {}
         } message: {
-            Text("The current round is scored as it stands and the standings become final.")
+            Text("The current round is scored as it stands and the standings become final. If the final hasn't started, nobody is named champion.")
         }
         .alert(
             "Something went wrong",
@@ -166,7 +166,7 @@ struct TournamentDetailView: View {
                                   "Up to 100 points a question; faster right answers score more.")
                         detailRow("trophy", "Final standings: 1st, 2nd, 3rd…",
                                   "Players knocked out later place higher.")
-                        detailRow("slider.horizontal.3", "Levels \(t.minLevel)–\(t.maxLevel) · \(t.subject)",
+                        detailRow("slider.horizontal.3", "\(t.levelText) · \(t.subject)",
                                   "Multiple choice, true/false, fill in the blank and more.")
                     }
                 }
@@ -179,10 +179,15 @@ struct TournamentDetailView: View {
     private func statusInfo(_ t: Tournament, status: BracketStatus,
                             phase: TournamentPhase) -> (icon: String, title: String, subtitle: String) {
         if phase == .cancelled { return ("xmark.circle", "This tournament was cancelled", "No scores will be recorded.") }
+        if t.neverStarted() {
+            return ("clock.badge.xmark", "This tournament didn't start",
+                    "It needs at least \(Tournament.minimumPlayers) players and an organiser to start it. No scores were recorded.")
+        }
         switch status {
         case .finished(let place):
             let you = store.standings(for: t).first(where: \.isYou)
-            return ("trophy", place == 1 ? "You won this tournament!" : (you?.resultText ?? "Finished"),
+            let isChampion = t.championID != nil && t.championID == store.currentUserID
+            return ("trophy", isChampion ? "You won this tournament!" : (you?.resultText ?? "Finished"),
                     "You finished \(you?.placeText ?? ordinal(place)) of \(t.bracketPlayerIDs.count). See the final standings.")
         case .eliminated(let round, _):
             let you = store.standings(for: t).first(where: \.isYou)
@@ -191,7 +196,11 @@ struct TournamentDetailView: View {
         case .upcoming(let round, _), .playing(let round, _), .waitingForGroup(let round, _), .advanced(let round):
             return ("play.circle", "You're in \(t.roundName(round).lowercased())", "Open the tournament to play your group.")
         case .waitingForDraw:
-            if phase == .live { return ("shuffle", "Starting now", "The groups are being drawn. Head to the lobby.") }
+            if phase == .live {
+                return t.participantCount < Tournament.minimumPlayers
+                    ? ("person.2.slash", "Not enough players", "At least \(Tournament.minimumPlayers) players are needed, and only you joined.")
+                    : ("shuffle", "Starting now", "The groups are being drawn. Head to the lobby.")
+            }
             return ("checkmark.circle", "You're on the list",
                     "\(t.participantCount) of \(t.capacity) places filled · Entry is free")
         case .removed:
@@ -210,7 +219,7 @@ struct TournamentDetailView: View {
 
     @ViewBuilder
     private func actions(_ t: Tournament, status: BracketStatus, phase: TournamentPhase) -> some View {
-        if phase == .cancelled {
+        if phase == .cancelled || t.neverStarted() {
             EmptyView()
         } else {
             switch status {
@@ -246,7 +255,7 @@ struct TournamentDetailView: View {
                     .foregroundColor(.btTealText)
                     .frame(maxWidth: .infinity)
             case .playing(let round, _):
-                primary("Play \(t.roundName(round).lowercased())") { showPlay = true }
+                primary(Date() < round.closesAt ? "Play \(t.roundName(round).lowercased())" : "Open tournament") { showPlay = true }
                 secondary("View bracket") { showBracket = true }
             case .upcoming, .waitingForGroup, .advanced:
                 primary("Open tournament") { showPlay = true }
@@ -385,10 +394,10 @@ struct TournamentDetailView: View {
 
                 if t.isComplete {
                     let top = store.standings(for: t).prefix(3)
-                    Text(top.first.map { "🏆 Champion: \($0.name)" } ?? "Finished")
+                    Text(t.championID.map { "🏆 Champion: \(store.name(of: $0))" } ?? "Ended before the final · no champion")
                         .btFont(size: 17, weight: .semibold)
                         .foregroundColor(.btInk)
-                    ForEach(Array(top.dropFirst())) { s in
+                    ForEach(Array(t.championID == nil ? top : top.dropFirst())) { s in
                         Text("\(s.placeText): \(s.name)")
                             .btFont(size: 13)
                             .foregroundColor(.btMuted)
@@ -398,11 +407,12 @@ struct TournamentDetailView: View {
                     let rounds = t.roundsNeeded(for: joined)
                     let needed = rounds * t.questionsPerRound
                     Text(joined == 0 ? "No players yet"
+                         : joined < Tournament.minimumPlayers ? "1 player · needs at least \(Tournament.minimumPlayers)"
                          : "\(joined) player\(joined == 1 ? "" : "s") → \(rounds) round\(rounds == 1 ? "" : "s")")
                         .btFont(size: 17, weight: .semibold)
                         .foregroundColor(.btInk)
                     Text(t.currentPhase == .ended ? "The start time passed without a draw."
-                         : "Groups are drawn at random and it starts by itself at \(t.startTimeText) while this app is open on an admin's phone.")
+                         : "Groups are drawn at random and it starts by itself at \(t.startTimeText) once \(Tournament.minimumPlayers) players have joined, while the app is open on an admin's phone.")
                         .btFont(size: 12)
                         .foregroundColor(.btMuted)
                     if t.questionCount < needed {
@@ -415,8 +425,8 @@ struct TournamentDetailView: View {
                         do { try store.startTournament(t) } catch { errorMessage = error.localizedDescription }
                     }
                     .buttonStyle(BTButtonStyle())
-                    .disabled(joined == 0 || t.questions.isEmpty || t.currentPhase == .ended)
-                    .opacity(joined == 0 || t.questions.isEmpty || t.currentPhase == .ended ? 0.5 : 1)
+                    .disabled(joined < Tournament.minimumPlayers || t.questions.isEmpty || t.currentPhase == .ended)
+                    .opacity(joined < Tournament.minimumPlayers || t.questions.isEmpty || t.currentPhase == .ended ? 0.5 : 1)
                 } else if let round = t.openRound {
                     let finished = round.playerIDs.filter { store.score(of: $0, in: round, of: t).isFinished }.count
                     Text("\(t.roundName(round)) · \(round.groups.count) group\(round.groups.count == 1 ? "" : "s")")

@@ -34,7 +34,7 @@ enum ReviewError: LocalizedError {
         if nsError.domain == FirestoreErrorDomain {
             switch FirestoreErrorCode.Code(rawValue: nsError.code) {
             case .permissionDenied:
-                self = .other("Reviews aren't switched on yet. Add the \"reviewQueue\" rule in the Firebase console.")
+                self = .other("You can't send or review questions right now.")
             case .unavailable, .deadlineExceeded:
                 self = .other("Can't reach the server. Check your internet connection and try again.")
             default:
@@ -60,9 +60,10 @@ enum ReviewService {
 
     /// A player flags a question they just played.
     static func report(_ question: ReviewQuestion, subject: String, level: Int, source: String,
-                       reason: ReportReason, note: String) async throws {
+                       reason: ReportReason, note: String, quizID: String? = nil) async throws {
         let uid = try currentUserID()
-        let data: [String: Any] = [
+        let key = question.sourceKey ?? QuestionKey.make(question.text)
+        var data: [String: Any] = [
             "kind": ReviewKind.report.rawValue,
             "status": ReviewStatus.open.rawValue,
             "title": question.text.count > 80 ? String(question.text.prefix(79)) + "…" : question.text,
@@ -70,15 +71,17 @@ enum ReviewService {
             "level": level,
             "source": source,
             "questions": [question.firestoreData],
-            "questionKey": question.sourceKey ?? QuestionKey.make(question.text),
+            "questionKey": key,
             "reason": reason.rawValue,
             "note": note.trimmingCharacters(in: .whitespacesAndNewlines),
             "submittedBy": uid,
             "submitterName": PlayerStore.shared.displayName,
             "createdAt": FieldValue.serverTimestamp()
         ]
+        if let quizID { data["quizID"] = quizID }
         do {
-            try await queue.addDocument(data: data)
+            // One report per player and question: reporting it again replaces the first one.
+            try await queue.document("report-\(uid)-\(key)").setData(data)
         } catch {
             throw ReviewError(error)
         }
@@ -109,51 +112,17 @@ enum ReviewService {
         }
     }
 
-    /// The AI Question Generator (Feature 6) sends a batch of questions for review.
-    /// It shows in the admin queue as a quiz with the source "AI Generator".
-    static func submitGenerated(_ questions: [GeneratedQuestion], topic: String,
-                                subject: QuizSubject) async throws {
-        let uid = try currentUserID()
-        let levels = questions.map(\.level)
-        let level = levels.isEmpty ? 2 : Int((Double(levels.reduce(0, +)) / Double(levels.count)).rounded())
-        let data: [String: Any] = [
-            "kind": ReviewKind.quiz.rawValue,
-            "status": ReviewStatus.open.rawValue,
-            "title": "AI: " + topic.trimmingCharacters(in: .whitespacesAndNewlines),
-            "subject": subject.rawValue,
-            "level": level,
-            "source": "AI Generator",
-            // Each question keeps its own level and first hint for when it's approved into rooms.
-            "questions": questions.map { generated in
-                var question = generated.reviewQuestion
-                question.level = generated.level
-                question.hint = generated.hints.first
-                return question.firestoreData
-            },
-            "note": "",
-            "submittedBy": uid,
-            "submitterName": PlayerStore.shared.displayName,
-            "createdAt": FieldValue.serverTimestamp(),
-            "decisionNote": ""
-        ]
-        do {
-            try await queue.addDocument(data: data)
-        } catch {
-            throw ReviewError(error)
-        }
-    }
-
     /// Admin decisions on this player's quizzes, keyed by quiz ID.
-    static func quizDecisions() async throws -> [UUID: (status: ReviewStatus, note: String)] {
+    static func quizDecisions() async throws -> [UUID: ReviewItem] {
         let uid = try currentUserID()
         do {
             let snapshot = try await queue.whereField("submittedBy", isEqualTo: uid).getDocuments()
-            var result: [UUID: (status: ReviewStatus, note: String)] = [:]
+            var result: [UUID: ReviewItem] = [:]
             for document in snapshot.documents {
                 guard let item = ReviewItem(id: document.documentID, data: document.data()),
                       item.kind == .quiz,
                       let quizID = UUID(uuidString: item.id) else { continue }
-                result[quizID] = (item.status, item.decisionNote)
+                result[quizID] = item
             }
             return result
         } catch {
@@ -169,7 +138,9 @@ enum ReviewService {
     static func decide(_ item: ReviewItem, status: ReviewStatus,
                        questions: [ReviewQuestion], note: String) async throws {
         let uid = try currentUserID()
-        if status == .approved {
+        if status == .approved, item.kind == .report, let quizID = item.quizID {
+            try await correctQuiz(quizID, original: item.questions.first, fixed: questions.first)
+        } else if status == .approved {
             do {
                 try await QuestionPool.publish(item, questions: questions, decidedBy: uid)
             } catch {
@@ -189,6 +160,25 @@ enum ReviewService {
                 "decidedBy": uid,
                 "decidedAt": FieldValue.serverTimestamp()
             ])
+        } catch {
+            throw ReviewError(error)
+        }
+    }
+}
+
+extension ReviewService {
+    /// Puts a corrected question into the player's quiz it came from. The author's phone picks
+    /// it up in `QuizStore.refreshReviews()`; the game's own questions aren't touched.
+    private static func correctQuiz(_ quizID: String, original: ReviewQuestion?, fixed: ReviewQuestion?) async throws {
+        guard let original, let fixed else { return }
+        do {
+            let document = Firestore.firestore().collection("reviewQueue").document(quizID)
+            var questions = try await document.getDocument().data()?["questions"] as? [[String: Any]] ?? []
+            guard let index = questions.firstIndex(where: { $0["text"] as? String == original.text }) else {
+                throw ReviewError.other("This question isn't in the quiz any more, so there's nothing to correct. You can dismiss the report.")
+            }
+            questions[index] = fixed.firestoreData
+            try await document.updateData(["questions": questions])
         } catch {
             throw ReviewError(error)
         }

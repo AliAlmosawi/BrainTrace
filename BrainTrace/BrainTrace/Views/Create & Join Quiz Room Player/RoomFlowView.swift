@@ -50,6 +50,8 @@ private struct RoomFlow: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var stopWaiting = false
+    /// Goes up when the lobby or the match runs out of time, so the screen is checked again.
+    @State private var timeouts = 0
     @State private var hasRecorded = false
 
     // Tie Breaker (Feature 9)
@@ -96,14 +98,31 @@ private struct RoomFlow: View {
             if resultsAreFinal { recordResult() }
         }
         // Finished rooms are closed by the host (they would otherwise stay "playing" forever).
-        .onChange(of: session.room?.everyoneFinished ?? false, initial: true) {
+        .onChange(of: timeouts >= 0 && (session.room?.everyoneFinished ?? false), initial: true) {
             Task { await session.closeAfterMatch() }
+        }
+        // A lobby nobody started in time closes.
+        .task(id: session.room?.lobbyClosesAt) {
+            guard let closes = session.room?.lobbyClosesAt, await wait(until: closes) else { return }
+            timeouts += 1
+            await session.closeExpiredLobby()
+        }
+        // Players who disappeared no longer hold up the results.
+        .task(id: session.room?.resultsDueAt) {
+            guard let due = session.room?.resultsDueAt, await wait(until: due) else { return }
+            timeouts += 1
         }
         // Tie Breaker: pass the other player's choice and answers on as they arrive.
         .onChange(of: tieBreakerRival) {
             guard let rival = tieBreakerRival else { return }
             tieBreaker?.receiveOpponent(vote: rival.tieBreakerVote, answers: rival.tieBreakerAnswers)
         }
+    }
+
+    /// false if the screen went away first.
+    private func wait(until date: Date) async -> Bool {
+        try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow) + 0.1))
+        return !Task.isCancelled
     }
 
     private var tieBreakerRival: RoomPlayer? {
@@ -139,11 +158,19 @@ private struct RoomFlow: View {
         Task {
             defer { isMovingOn = false }
             do {
-                let next: String
+                var joined: String?
                 if let offered = offer?.nextRoom {
-                    next = try await RoomService.join(code: offered, userID: session.userID,
-                                                      name: store.displayName,
-                                                      avatar: store.settings.avatar)
+                    do {
+                        joined = try await RoomService.join(code: offered, userID: session.userID,
+                                                            name: store.displayName,
+                                                            avatar: store.settings.avatar)
+                    } catch RoomError.codeExpired {
+                        // Their rematch stopped taking players: open a new one instead.
+                    }
+                }
+                let next: String
+                if let joined {
+                    next = joined
                 } else {
                     next = try await RoomService.createRematch(of: room, hostID: session.userID,
                                                                name: store.displayName,
@@ -159,14 +186,26 @@ private struct RoomFlow: View {
     }
 
     /// Leaving the room also leaves an unfinished tie-breaker, so the other player isn't left waiting.
+    /// Leaving before everyone has finished still saves your match first.
     private func leaveRoom() {
+        if session.me?.finished == true {
+            recordResult(isLeaving: true)
+            // Gone before the others finished: if someone ties with you, they share first place
+            // straight away instead of being offered a tie-breaker nobody will answer.
+            if session.room?.everyoneFinished == false {
+                Task { [session] in await session.sendTieBreakerVote(.keep) }
+            }
+        }
         tieBreaker?.leaveIfUnfinished()
         dismiss()
     }
 
     @ViewBuilder
     private var content: some View {
-        if session.isGone && !(session.me?.finished ?? false) {
+        if timeouts >= 0, let room = session.room, room.isLobbyExpired {
+            RoomMessageView(icon: "clock.badge.xmark", title: "This room timed out",
+                            message: "A match has to start within 15 minutes of opening the room. Create a new one to play.") { dismiss() }
+        } else if session.isGone && !(session.me?.finished ?? false) {
             RoomGoneView { dismiss() }
         } else if let room = session.room, let me = session.me {
             switch room.status {
@@ -201,24 +240,27 @@ private struct RoomFlow: View {
     /// Everyone has finished (or you chose not to wait for the rest).
     private var resultsAreFinal: Bool {
         guard let room = session.room, session.me?.finished == true else { return false }
-        return room.everyoneFinished || stopWaiting
+        return (timeouts >= 0 && room.everyoneFinished) || stopWaiting
     }
 
     /// Saves the match once. You win if you finish first (alone or shared) and
     /// nobody who is still playing can overtake you.
-    private func recordResult() {
+    /// `isLeaving`: you tapped Done, so no tie-breaker opens.
+    private func recordResult(isLeaving: Bool = false) {
         guard !hasRecorded, let room = session.room,
               let mine = room.standings.first(where: { $0.id == session.userID }) else { return }
         hasRecorded = true
+        // Saved on an earlier visit (you left early, then reopened the room with its code).
+        guard !SavedRooms.contains(room.code, userID: session.userID) else { return }
         progressBefore = (PlayerStore.shared.matches.count, PlayerStore.shared.experience)
 
         // Two players tied for first: the tie-breaker decides and saves the match.
-        if let rival = room.tiedRival(for: session.userID) {
+        if !isLeaving, let rival = room.tiedRival(for: session.userID) {
             startTieBreaker(room: room, mine: mine, rival: rival)
             return
         }
 
-        let won = room.players.count > 1 && mine.score > 0 && mine.rank == 1
+        let won = !room.isUnranked && room.players.count > 1 && mine.score > 0 && mine.rank == 1
             && !room.canBeOvertaken(score: mine.score, by: session.userID)
         let shared = won && room.standings.filter { $0.rank == 1 }.count > 1
         PlayerStore.shared.record(MatchRecord(id: UUID(),
@@ -229,7 +271,9 @@ private struct RoomFlow: View {
                                               questionsCorrect: mine.correct,
                                               questionsTotal: room.questions.count,
                                               won: won,
-                                              sharedFirst: shared ? true : nil))
+                                              sharedFirst: shared ? true : nil,
+                                              unranked: room.isUnranked ? true : nil))
+        SavedRooms.add(room.code, userID: session.userID)
     }
 
     private func startTieBreaker(room: QuizRoom, mine: RoomStanding, rival: RoomStanding) {
@@ -257,6 +301,43 @@ private struct RoomFlow: View {
     }
 }
 
+/// The rooms already in your match history, so reopening one never saves it twice.
+private enum SavedRooms {
+    private static func key(_ userID: String) -> String { "braintrace.room.saved.\(userID)" }
+
+    static func contains(_ code: String, userID: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: key(userID)) ?? []).contains(code)
+    }
+
+    static func add(_ code: String, userID: String) {
+        let codes = (UserDefaults.standard.stringArray(forKey: key(userID)) ?? []) + [code]
+        UserDefaults.standard.set(Array(codes.suffix(50)), forKey: key(userID))
+    }
+}
+
+/// When the current question runs out, kept on the phone so closing the room or the app
+/// doesn't restart the timer. One entry per room; removed once the question is answered.
+private enum QuestionDeadline {
+    private static func key(_ code: String, _ userID: String) -> String {
+        "braintrace.room.deadline.\(userID).\(code)"
+    }
+
+    /// The saved deadline for this question, or a new one if it's being shown for the first time.
+    static func resume(code: String, userID: String, index: Int, seconds: Int) -> Date {
+        let fresh = Date().addingTimeInterval(Double(seconds))
+        if let saved = UserDefaults.standard.dictionary(forKey: key(code, userID)),
+           saved["index"] as? Int == index, let ends = saved["ends"] as? Date {
+            return min(ends, fresh)
+        }
+        UserDefaults.standard.set(["index": index, "ends": fresh], forKey: key(code, userID))
+        return fresh
+    }
+
+    static func clear(code: String, userID: String) {
+        UserDefaults.standard.removeObject(forKey: key(code, userID))
+    }
+}
+
 extension QuizRoom {
     /// The most points a player can still end with (100 per question left).
     fileprivate func bestPossibleScore(of player: RoomPlayer) -> Int {
@@ -264,18 +345,19 @@ extension QuizRoom {
     }
 
     /// The one other player you tied with for first, once everyone has finished.
-    /// nil if you aren't tied, nobody scored, or three or more players share first.
+    /// nil if you aren't tied, nobody scored, or three or more players share first. Also nil if
+    /// they left without finishing (you share first), or the room is unranked.
     fileprivate func tiedRival(for userID: String) -> RoomStanding? {
-        guard everyoneFinished else { return nil }
+        guard everyoneFinished, !isUnranked else { return nil }
         let leaders = standings.filter { $0.rank == 1 }
         guard leaders.count == 2, let mine = leaders.first(where: { $0.id == userID }),
               mine.score > 0 else { return nil }
-        return leaders.first { $0.id != userID }
+        return leaders.first { $0.id != userID && $0.player.finished }
     }
 
     /// true while someone still playing could end with more than `score` points.
     fileprivate func canBeOvertaken(score: Int, by userID: String) -> Bool {
-        players.contains { $0.id != userID && !$0.finished && bestPossibleScore(of: $0) > score }
+        !isTimeUp && players.contains { $0.id != userID && !$0.finished && bestPossibleScore(of: $0) > score }
     }
 }
 
@@ -288,8 +370,10 @@ private struct RoomLobbyView: View {
 
     @State private var showLeave = false
     @State private var copied = false
+    /// false once the 5 minutes for joining are over.
+    @State private var codeOpen = true
 
-    private var openSeats: Int { max(0, min(room.capacity, 8) - room.players.count) }
+    private var openSeats: Int { !codeOpen ? 0 : max(0, min(room.capacity, 8) - room.players.count) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -324,6 +408,12 @@ private struct RoomLobbyView: View {
                         .font(.footnote)
                         .foregroundStyle(Color.btMuted)
 
+                    if let closes = room.lobbyClosesAt {
+                        Text("The match has to start by \(closes.formatted(date: .omitted, time: .shortened)), or the room closes.")
+                            .font(.footnote)
+                            .foregroundStyle(Color.btMuted)
+                    }
+
                     if let error = session.errorMessage {
                         BTErrorText(message: error)
                     }
@@ -339,7 +429,9 @@ private struct RoomLobbyView: View {
                         .disabled(!session.canStart)
                         .opacity(session.canStart ? 1 : 0.5)
                     if !session.canStart {
-                        Text("Waiting for another player to be ready…")
+                        Text(!codeOpen && room.players.count < 2
+                             ? "Nobody joined in time. Close this room and create a new one."
+                             : "Waiting for another player to be ready…")
                             .font(.caption)
                             .foregroundStyle(Color.btMuted)
                     }
@@ -349,7 +441,7 @@ private struct RoomLobbyView: View {
                         Task { await session.setReady(!ready) }
                     }
                     .buttonStyle(BTPrimaryButtonStyle())
-                    Text(ready ? "Waiting for the host to start." : "Tap when you're set.")
+                    Text(ready ? "Waiting for the host to start. Tap again if you're not ready." : "Tap when you're set.")
                         .font(.caption)
                         .foregroundStyle(Color.btMuted)
                 }
@@ -358,6 +450,13 @@ private struct RoomLobbyView: View {
                     .buttonStyle(BTSecondaryButtonStyle())
             }
             .padding()
+        }
+        // Stops new players once the code closes. Everyone already here can still play.
+        .task(id: room.codeClosesAt) {
+            codeOpen = room.isCodeOpen
+            guard codeOpen, let closes = room.codeClosesAt else { return }
+            try? await Task.sleep(for: .seconds(max(0, closes.timeIntervalSinceNow)))
+            if !Task.isCancelled { codeOpen = false }
         }
         // Alerts sit in the middle of the screen (dialogs were anchored at the top).
         .alert(session.isHost ? "Close the room?" : "Leave the room?", isPresented: $showLeave) {
@@ -369,7 +468,7 @@ private struct RoomLobbyView: View {
             }
             Button("Stay", role: .cancel) {}
         } message: {
-            Text(session.isHost ? "Everyone in the lobby will be sent back." : "You can rejoin with the code while the lobby is open.")
+            Text(session.isHost ? "Everyone in the lobby will be sent back." : "You can only rejoin while the code is still open.")
         }
     }
 
@@ -384,6 +483,17 @@ private struct RoomLobbyView: View {
                 .tracking(4)
                 .foregroundStyle(.white)
                 .accessibilityLabel("Invite code \(room.code.map(String.init).joined(separator: " "))")
+            if codeOpen, let closes = room.codeClosesAt {
+                Text("Closes in \(Text(timerInterval: min(Date(), closes)...closes, countsDown: true))")
+                    .font(.footnote.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.85))
+            } else if !codeOpen {
+                Text("Code closed. No new players can join.")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            if codeOpen {
             HStack(spacing: 10) {
                 ShareLink(item: "Join my Brain Trace room! Open Play → Have a room code? and enter \(room.code).") {
                     Label("Share", systemImage: "square.and.arrow.up")
@@ -399,6 +509,7 @@ private struct RoomLobbyView: View {
             .foregroundStyle(.white)
             .buttonStyle(.bordered)
             .tint(.white)
+            }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -493,14 +604,25 @@ private struct RoomMatchView: View {
             loaded = true
         }
         // Each question gets its own timer; running out counts as no answer.
-        .task(id: "\(index)-\(feedback == nil)") {
-            guard feedback == nil, index < total else { return }
-            deadline = Date().addingTimeInterval(Double(room.secondsPerQuestion))
-            try? await Task.sleep(for: .seconds(room.secondsPerQuestion))
+        // Waits for `loaded`, so a reopened room picks up the right question's timer.
+        .task(id: "\(loaded)-\(index)-\(feedback == nil)") {
+            guard loaded, feedback == nil, index < total else { return }
+            deadline = QuestionDeadline.resume(code: room.code, userID: session.userID,
+                                               index: index, seconds: room.secondsPerQuestion)
+            try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
             if !Task.isCancelled && feedback == nil { submit(-1) }
         }
         .sheet(item: $reportTarget) { target in
             ReportQuestionSheet(target: target) { reportTarget = nil }
+        }
+        // The match can't go on forever: hand in what you have, so nobody waits for you.
+        .task(id: room.matchEndsAt) {
+            guard let ends = room.matchEndsAt else { return }
+            try? await Task.sleep(for: .seconds(max(0, ends.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            QuestionDeadline.clear(code: room.code, userID: session.userID)
+            if loaded { await session.saveAnswers(answers) }
+            await session.finish()
         }
         .sheet(item: $hintQuestion) { question in
             AICoachHintSheet(question: question, timerLine: "The clock keeps running") {
@@ -510,6 +632,7 @@ private struct RoomMatchView: View {
         }
         .alert("Leave the match?", isPresented: $showExit) {
             Button("Leave match", role: .destructive) {
+                QuestionDeadline.clear(code: room.code, userID: session.userID)
                 Task {
                     await session.saveAnswers(answers)
                     await session.leave()
@@ -563,7 +686,7 @@ private struct RoomMatchView: View {
     private func questionSection(_ question: RoomQuestion) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             header(number: question.id + 1)
-            PracticeTagChip(text: "\(room.subject.rawValue.uppercased()) · LEVEL \(question.level)")
+            PracticeTagChip(text: "\(room.subject.rawValue.uppercased()) · \((Difficulty(rawValue: question.level) ?? .medium).title.uppercased())")
             Text(question.text)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.btInk)
@@ -602,11 +725,13 @@ private struct RoomMatchView: View {
                     }
                 }
             }
+            if !room.isAIQuiz {
             ReportQuestionButton {
                 reportTarget = ReportTarget(question: ReviewQuestion(question),
                                             subject: room.subject.rawValue,
                                             level: question.level,
-                                            source: "Room \(room.code)")
+                                            source: "Room \(room.code)", quizID: room.quizID)
+            }
             }
         }
     }
@@ -650,6 +775,7 @@ private struct RoomMatchView: View {
         if room.questions.indices.contains(index) {
             GameEffects.answer(correct: choice == room.questions[index].correctIndex)   // A6
         }
+        QuestionDeadline.clear(code: room.code, userID: session.userID)
         feedback = (index, choice)
         answers.append(choice)
         selected = nil
@@ -752,7 +878,7 @@ private struct RoomResultsView: View {
                                             .bold()
                                             .foregroundStyle(Color.btInk)
                                         Text("\(standing.correct)/\(room.questions.count) correct"
-                                             + (standing.player.finished ? "" : " · still playing"))
+                                             + (standing.player.finished ? "" : room.isTimeUp ? " · didn't finish" : " · still playing"))
                                             .font(.caption)
                                             .foregroundStyle(Color.btMuted)
                                     }
@@ -1006,13 +1132,15 @@ private struct RoomReviewView: View {
                                 .font(.footnote)
                                 .foregroundStyle(Color.btMuted)
                         }
+                        if !room.isAIQuiz {
                         ReportQuestionButton {
                             reportTarget = ReportTarget(question: ReviewQuestion(question),
                                                         subject: room.subject.rawValue,
                                                         level: question.level,
-                                                        source: "Room \(room.code)")
+                                                        source: "Room \(room.code)", quizID: room.quizID)
                         }
                         .padding(.top, 2)
+                        }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)

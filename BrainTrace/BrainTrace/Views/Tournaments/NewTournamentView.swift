@@ -61,7 +61,8 @@ struct NewTournamentView: View {
 
     private var startsAt: Date { start == .custom ? customStart : start.date() }
     private var needsTopicName: Bool { subject == .others && trimmedOtherTopic.isEmpty }
-    private var canCreate: Bool { startsAt > Date() && !needsTopicName }
+    private var hasEnoughQuestions: Bool { totalQuestions >= questionsPerRound }
+    private var canCreate: Bool { startsAt > Date() && !needsTopicName && hasEnoughQuestions }
 
     /// Enough for every round of a full tournament, plus one spare round.
     private var questionsNeeded: Int {
@@ -380,6 +381,10 @@ struct NewTournamentView: View {
                     Text("Type a topic name for “Others”.")
                         .font(.footnote)
                         .foregroundStyle(Color.btDanger)
+                } else if !hasEnoughQuestions {
+                    Text("Add at least \(questionsPerRound) questions, enough for one round (\(totalQuestions) so far).")
+                        .font(.footnote)
+                        .foregroundStyle(Color.btDanger)
                 } else if !canCreate {
                     Text("Pick a start time in the future.")
                         .font(.footnote)
@@ -534,7 +539,7 @@ enum LevelPreset: String, CaseIterable, Identifiable {
         }
     }
 
-    var detail: String { "Levels \(range.lowerBound)–\(range.upperBound)" }
+    var detail: String { Tournament.levelText(range.lowerBound, range.upperBound) }
 }
 
 /// Common start times, plus "Pick a time" for anything else.

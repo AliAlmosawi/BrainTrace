@@ -301,7 +301,25 @@ extension Tournament {
     /// Everyone who was in the draw.
     var bracketPlayerIDs: [String] { rounds.first?.playerIDs ?? [] }
 
-    var championID: String? { isComplete ? rounds.last?.groups.first?.winnerID : nil }
+    /// Only the final crowns a champion. A tournament the host ended earlier has standings but no champion.
+    var championID: String? {
+        guard isComplete, let last = rounds.last, last.isClosed, last.isFinal else { return nil }
+        return last.groups.first?.winnerID
+    }
+
+    /// A knockout needs someone to play against.
+    static let minimumPlayers = 2
+
+    /// The end time passed and the groups were never drawn.
+    func neverStarted(at now: Date = Date()) -> Bool { !isCancelled && !hasStarted && phase(at: now) == .ended }
+
+    /// "Easy to Expert", or just "Hard" when it's one level.
+    var levelText: String { Self.levelText(minLevel, maxLevel) }
+
+    static func levelText(_ low: Int, _ high: Int) -> String {
+        let name = { (level: Int) in Difficulty(rawValue: min(4, max(1, level)))?.title ?? "Easy" }
+        return low == high ? name(low) : "\(name(low)) to \(name(high))"
+    }
 
     func questions(in round: TournamentRound) -> [TournamentQuestion] {
         round.questionIDs.compactMap { id in questions.first { $0.id == id } }
@@ -428,7 +446,7 @@ extension Tournament {
     }
 
     var featuredDetails: String {
-        "\(participantCount) learners · \(groupSize == 2 ? "1-on-1 knockout" : "Groups of \(groupSize)") · Levels \(minLevel)–\(maxLevel)"
+        "\(participantCount) learners · \(groupSize == 2 ? "1-on-1 knockout" : "Groups of \(groupSize)") · \(levelText)"
     }
 
     var scheduleLine: String {

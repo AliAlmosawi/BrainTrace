@@ -267,8 +267,6 @@ struct QuizEditorScreen: View {
     private static let optionLimit = 50
     private static let explanationLimit = 200
 
-    @State private var showPreview = false
-
     init(question: QuizQuestionDraft, number: Int, total: Int,
          onSave: @escaping (QuizQuestionDraft) -> Void,
          onCancel: @escaping () -> Void) {
@@ -340,62 +338,8 @@ struct QuizEditorScreen: View {
                 .disabled(!draft.isComplete)
                 .opacity(draft.isComplete ? 1 : 0.5)
 
-            Button("Preview as a player") { showPreview = true }
-                .buttonStyle(BTSecondaryButtonStyle())
-                .disabled(!draft.hasQuestionText)
-                .opacity(draft.hasQuestionText ? 1 : 0.5)
-
             Button("Cancel", action: onCancel)
                 .buttonStyle(BTSecondaryButtonStyle())
-        }
-        .sheet(isPresented: $showPreview) { previewSheet }
-    }
-
-    /// How the question will look to a player (the correct answer is marked for the author).
-    private var previewSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(draft.text)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.btInk)
-                    ForEach(0..<4, id: \.self) { index in
-                        let isCorrect = draft.correctIndex == index
-                        HStack(spacing: 12) {
-                            Text(letters[index])
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(Color.btMuted)
-                                .frame(width: 24)
-                            Text(draft.options[index].isEmpty ? "—" : draft.options[index])
-                                .font(.subheadline)
-                                .foregroundStyle(Color.btInk)
-                            Spacer(minLength: 0)
-                            if isCorrect {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.btPrimary)
-                            }
-                        }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.btSurface)
-                        )
-                    }
-                    if draft.hasExplanation {
-                        Text(draft.explanation)
-                            .font(.footnote)
-                            .foregroundStyle(Color.btMuted)
-                    }
-                }
-                .padding(20)
-            }
-            .navigationTitle("Preview")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showPreview = false }
-                }
-            }
         }
     }
 

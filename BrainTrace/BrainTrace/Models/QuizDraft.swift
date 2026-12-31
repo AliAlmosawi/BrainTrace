@@ -41,17 +41,16 @@ struct QuizQuestionDraft: Identifiable, Hashable, Codable {
         !text.qcTrimmed.isEmpty
         && options.indices.contains(correctIndex)
         && options.allSatisfy { !$0.qcTrimmed.isEmpty }
+        && !options.hasRepeatedAnswer
         && !explanation.qcTrimmed.isEmpty
     }
-
-    var hasQuestionText: Bool { !text.qcTrimmed.isEmpty }
-    var hasExplanation: Bool { !explanation.qcTrimmed.isEmpty }
 
     /// What is still missing before the question can be saved (nil when it is complete).
     var missingSummary: String? {
         var missing: [String] = []
         if text.qcTrimmed.isEmpty { missing.append("the question") }
         if options.contains(where: { $0.qcTrimmed.isEmpty }) { missing.append("all four answers") }
+        if options.hasRepeatedAnswer { missing.append("different answers (two are the same)") }
         if !options.indices.contains(correctIndex) { missing.append("the correct answer") }
         if explanation.qcTrimmed.isEmpty { missing.append("the explanation") }
         guard !missing.isEmpty else { return nil }
@@ -59,6 +58,14 @@ struct QuizQuestionDraft: Identifiable, Hashable, Codable {
     }
 
     var correctAnswer: String { options.indices.contains(correctIndex) ? options[correctIndex] : "" }
+}
+
+extension [String] {
+    /// true when two filled-in answers are the same. Capitals count ("mW" isn't "MW").
+    var hasRepeatedAnswer: Bool {
+        let filled = map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return Set(filled).count < filled.count
+    }
 }
 
 struct QuizDraft: Identifiable, Hashable, Codable {

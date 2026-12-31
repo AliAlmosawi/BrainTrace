@@ -45,6 +45,7 @@ service cloud.firestore {
     match /leaderboard/{uid} {
       allow read: if signedIn();
       allow write: if isMe(uid) && notSuspended();
+      allow delete: if isAdmin();      // suspended players leave the rankings
     }
 
     // Quiz rooms (Feature 5), quick play and the room tie-breaker (Feature 9).
@@ -64,8 +65,9 @@ service cloud.firestore {
           && request.resource.data.players.diff(resource.data.players)
                .affectedKeys().hasOnly([request.auth.uid])
           && (request.auth.uid in resource.data.players
-              // Joining: lobby only, not full, not suspended.
+              // Joining: lobby only, within 5 minutes of opening, not full, not suspended.
               || (resource.data.status == 'lobby'
+                  && request.time < resource.data.createdAt + duration.value(5, 'm')
                   && notSuspended()
                   && request.resource.data.players.size() <= resource.data.capacity)))
         ||
@@ -104,17 +106,36 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Feature 8 · AI hints already written once, shared so the AI isn't asked again.
+    match /hintCache/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && notSuspended()
+        && request.resource.data.keys().hasOnly(['hint', 'questionText', 'source', 'createdAt'])
+        && request.resource.data.hint is string
+        && request.resource.data.hint.size() < 1000;
+    }
+
     // Feature 15 · appConfig/subjects = { closed: [...] }.
     match /appConfig/{doc} {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
 
-    // Feature 15 · Suspensions: a player can see their own; only admins change them,
-    // and an admin can't suspend themselves.
+    // Feature 15 · Suspensions: a player can see their own and answer it once; only admins change them,
+    // and an admin can't suspend themselves or another admin.
     match /suspensions/{uid} {
       allow read: if isMe(uid) || isAdmin();
-      allow write: if isAdmin() && request.auth.uid != uid;
+      allow create, update: if isAdmin() && request.auth.uid != uid
+        && !exists(/databases/$(database)/documents/admins/$(uid));
+      allow delete: if isAdmin() && request.auth.uid != uid;
+      // The suspended player can add one message for the admins, and change nothing else.
+      allow update: if isMe(uid)
+        && !('appeal' in resource.data)
+        && changes().hasOnly(['appeal', 'appealedAt'])
+        && request.resource.data.appeal is string
+        && request.resource.data.appeal.size() > 0
+        && request.resource.data.appeal.size() <= 300
+        && request.resource.data.appealedAt == request.time;
     }
 
     // Tournaments: everyone reads, only admins create or edit.

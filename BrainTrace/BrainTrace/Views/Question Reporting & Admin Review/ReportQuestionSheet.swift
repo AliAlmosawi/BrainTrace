@@ -16,6 +16,8 @@ struct ReportTarget: Identifiable {
     let subject: String
     let level: Int
     let source: String
+    /// Set when the question is from a player's own quiz (Feature 12), so a correction reaches it.
+    var quizID: String? = nil
 }
 
 struct ReportQuestionSheet: View {
@@ -100,7 +102,7 @@ struct ReportQuestionSheet: View {
             .disabled(reason == nil || isSending)
             .opacity(reason == nil ? 0.5 : 1)
 
-            Text("An admin checks every report. Questions that are wrong get fixed or removed.")
+            Text("An admin checks every report and corrects questions that are wrong. You won't get a reply.")
                 .font(.footnote)
                 .foregroundStyle(Color.btMuted)
         }
@@ -114,7 +116,7 @@ struct ReportQuestionSheet: View {
             Text("Thanks, report sent")
                 .font(.title2.bold())
                 .foregroundStyle(Color.btInk)
-            Text("An admin will review this question. You can keep playing.")
+            Text("An admin will check it and correct it if it's wrong. You can keep playing.")
                 .foregroundStyle(Color.btMuted)
             Button("Back to the game", action: onClose)
                 .buttonStyle(BTPrimaryButtonStyle())
@@ -130,7 +132,7 @@ struct ReportQuestionSheet: View {
             do {
                 try await ReviewService.report(target.question, subject: target.subject,
                                                level: target.level, source: target.source,
-                                               reason: reason, note: note)
+                                               reason: reason, note: note, quizID: target.quizID)
                 sent = true
             } catch {
                 errorMessage = ReviewError(error).localizedDescription

@@ -29,6 +29,7 @@ struct AdminPlayersView: View {
     }
 
     private var suspendedCount: Int { players.filter(\.isSuspended).count }
+    private var appealCount: Int { players.filter { $0.suspension?.appeal != nil }.count }
 
     var body: some View {
         ZStack {
@@ -42,7 +43,8 @@ struct AdminPlayersView: View {
                             .font(.largeTitle).bold()
                             .foregroundStyle(Color.btInk)
                         Text(isLoading ? "Loading players…"
-                             : "\(players.count) player\(players.count == 1 ? "" : "s") · \(suspendedCount) suspended")
+                             : "\(players.count) player\(players.count == 1 ? "" : "s") · \(suspendedCount) suspended"
+                                + (appealCount == 0 ? "" : " · \(appealCount) appealed"))
                             .foregroundStyle(Color.btMuted)
                     }
 
@@ -110,7 +112,7 @@ struct AdminPlayersView: View {
                     Text(player.handle + (player.id == myID ? " (you)" : ""))
                         .bold()
                         .foregroundStyle(Color.btInk)
-                    Text(player.suspension.map { "Suspended · \($0.reason.label)" } ?? "Active")
+                    Text(player.suspension.map { "Suspended · \($0.reason.label)" + ($0.appeal == nil ? "" : " · Appealed") } ?? "Active")
                         .font(.footnote)
                         .foregroundStyle(player.isSuspended ? Color.bpRoseText : Color.btMuted)
                 }
@@ -144,11 +146,12 @@ private struct PlayerActionSheet: View {
     let onDone: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var reason: SuspensionReason = .cheating
+    @State private var reason: SuspensionReason?      // the admin has to choose
     @State private var note = ""
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var confirmReinstate = false
+    @State private var confirmSuspend = false
 
     var body: some View {
         NavigationStack {
@@ -181,6 +184,12 @@ private struct PlayerActionSheet: View {
                     Button("Cancel") { dismiss() }
                         .disabled(isSaving)
                 }
+            }
+            .alert("Suspend \(player.handle)?", isPresented: $confirmSuspend) {
+                Button("Suspend", role: .destructive) { suspend() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Reason: \(reason?.label ?? ""). They'll be locked out straight away, until an admin reinstates them.")
             }
             .alert("Reinstate \(player.handle)?", isPresented: $confirmReinstate) {
                 Button("Reinstate") { reinstate() }
@@ -221,11 +230,17 @@ private struct PlayerActionSheet: View {
                 .lineLimit(2...4)
                 .btTextFieldStyle()
 
-            Button(role: .destructive) { suspend() } label: {
+            Button(role: .destructive) { confirmSuspend = true } label: {
                 if isSaving { ProgressView().tint(.white) } else { Text("Suspend player") }
             }
             .buttonStyle(BTPrimaryButtonStyle())
-            .disabled(isSaving)
+            .disabled(isSaving || reason == nil)
+            .opacity(reason == nil ? 0.5 : 1)
+            if reason == nil {
+                Text("Choose a reason first.")
+                    .font(.footnote)
+                    .foregroundStyle(Color.btMuted)
+            }
         }
     }
 
@@ -244,6 +259,15 @@ private struct PlayerActionSheet: View {
                     .foregroundStyle(Color.btMuted)
             }
 
+            if let appeal = suspension.appeal {
+                BTSectionTitle(text: "THEIR MESSAGE")
+                BTRowGroup {
+                    Text("\"\(appeal)\"")
+                        .foregroundStyle(Color.btInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
             Button { confirmReinstate = true } label: {
                 if isSaving { ProgressView().tint(.white) } else { Text("Reinstate player") }
             }
@@ -253,6 +277,7 @@ private struct PlayerActionSheet: View {
     }
 
     private func suspend() {
+        guard let reason else { return }
         run { try await AdminService.suspend(player, reason: reason, note: note) }
     }
 

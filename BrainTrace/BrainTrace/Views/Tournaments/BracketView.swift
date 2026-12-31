@@ -214,20 +214,22 @@ enum TournamentHistory {
     static func recordIfFinished(_ tournament: Tournament, store: TournamentStore, player: PlayerStore) {
         // "Others" topics aren't one of the four mastery subjects, so they'd be
         // wrongly counted as Logic; leave them out of match history.
-        guard !tournament.isCustomSubject else { return }
+        guard !tournament.isCustomSubject, !tournament.isCancelled else { return }
         switch store.status(in: tournament) {
         case .eliminated, .finished: break
         default: return
         }
         guard let you = store.standings(for: tournament).first(where: \.isYou), you.answered > 0 else { return }
-        let won = tournament.isComplete && you.rank == 1
+        let won = tournament.championID != nil && tournament.championID == store.currentUserID
+        // The day you played, not the day this was saved, so streaks stay right.
+        let playedAt = tournament.rounds.last { $0.playerIDs.contains(you.playerID) }?.closesAt ?? Date()
 
         if player.matches.contains(where: { $0.id == tournament.id }) {
             player.settleTournament(id: tournament.id, won: won, shared: false)
             return
         }
         player.record(MatchRecord(id: tournament.id,
-                                  date: Date(),
+                                  date: min(playedAt, Date()),
                                   subject: tournament.quizSubject,
                                   mode: .tournament,
                                   difficultyLevel: tournament.difficultyLevel,

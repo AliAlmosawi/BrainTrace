@@ -14,6 +14,8 @@ struct AdminManagementView: View {
     @State private var stats: AdminStats?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    /// The subject an admin is about to close, waiting for a yes.
+    @State private var closing: QuizSubject?
     @State private var savingSubject: QuizSubject?
     @State private var subjectError: String?
     @State private var subjects = SubjectSettings.shared
@@ -51,6 +53,14 @@ struct AdminManagementView: View {
                 Text("Brain Trace").font(.headline)
                     .foregroundStyle(Color.btInk)
             }
+        }
+        .alert("Close \(closing?.rawValue ?? "")?", isPresented: Binding(
+            get: { closing != nil }, set: { if !$0 { closing = nil } }
+        ), presenting: closing) { subject in
+            Button("Close \(subject.rawValue)", role: .destructive) { toggle(subject, open: false) }
+            Button("Keep it open", role: .cancel) {}
+        } message: { subject in
+            Text("Nobody can create a new \(subject.rawValue) room until an admin opens it again.")
         }
         .task {
             subjects.startListening()
@@ -153,7 +163,8 @@ struct AdminManagementView: View {
         let hasQuestions = RoomService.hasQuestions(for: subject)
         return Toggle(isOn: Binding(
             get: { subjects.isOpen(subject) },
-            set: { open in toggle(subject, open: open) }
+            // Closing affects every player, so ask first. Opening doesn't need it.
+            set: { open in if open { toggle(subject, open: true) } else { closing = subject } }
         )) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(subject.rawValue).bold()

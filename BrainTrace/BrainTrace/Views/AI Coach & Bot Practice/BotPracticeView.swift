@@ -38,7 +38,9 @@ struct BotPracticeView: View {
     /// When the question appeared, to tell a quick answer from a slow one.
     @State private var questionShownAt = Date()
     @State private var usedTexts: Set<String> = []   // questions already asked this run
-    @State private var subject: QuizSubject = .logic
+    @State private var subject: QuizSubject
+    /// Opened straight into guided practice: the round is set up when the screen appears.
+    @State private var needsGuidedStart: Bool
     @State private var pool = QuestionPool.shared
     @State private var selected: Int?
     @State private var answers: [AnswerRecord] = []
@@ -63,6 +65,8 @@ struct BotPracticeView: View {
         self.progress = progress
         self.onShowCoach = onShowCoach
         _guided = State(initialValue: startGuided)
+        _needsGuidedStart = State(initialValue: startGuided)
+        _subject = State(initialValue: startGuided ? Self.guidedSubject(current: engine.subject) : .logic)
         _stage = State(initialValue: startGuided ? .question : .setup)
         _question = State(initialValue: QuestionBank.next(for: engine.current))
     }
@@ -89,6 +93,11 @@ struct BotPracticeView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(topicMessage)
+        }
+        .onAppear {
+            guard needsGuidedStart else { return }
+            needsGuidedStart = false
+            startMatch(guided: true)
         }
         .task {
             pool.startListening()
@@ -561,6 +570,21 @@ struct BotPracticeView: View {
     }
 
     // MARK: - Questions (built-in + admin-approved, Feature 14)
+
+    /// The subject guided practice opens in: the current one if it has missed questions
+    /// waiting, otherwise the one with the most waiting (or the current one if none do).
+    private static func guidedSubject(current: QuizSubject) -> QuizSubject {
+        func waiting(_ subject: QuizSubject) -> Int {
+            QuestionPool.shared.questions(for: subject)
+                .filter { LearningStore.shared.memory(for: $0.key)?.dueRound != nil }.count
+        }
+        if waiting(current) > 0 { return current }
+        let most = QuizSubject.allCases
+            .filter { $0 == .logic || RoomService.hasQuestions(for: $0) }
+            .max { waiting($0) < waiting($1) }
+        guard let most, waiting(most) > 0 else { return current }
+        return most
+    }
 
     /// Subjects with enough approved questions. Logic always has the built-in ones.
     private var practiceSubjects: [QuizSubject] {

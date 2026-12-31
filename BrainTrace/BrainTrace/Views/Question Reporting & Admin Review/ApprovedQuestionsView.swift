@@ -45,7 +45,7 @@ struct ApprovedQuestionsView: View {
                     }
 
                     if subjects.isEmpty {
-                        Text("No approved questions yet. Rooms use the built-in Logic questions.")
+                        Text("No approved questions yet. Rooms use the built-in questions.")
                             .font(.subheadline)
                             .foregroundStyle(Color.btMuted)
                             .padding(16)

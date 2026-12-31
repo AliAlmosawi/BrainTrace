@@ -13,7 +13,7 @@ import FirebaseCore
 import FirebaseFirestore
 
 enum RoomError: LocalizedError {
-    case notSignedIn, notFound, alreadyStarted, full, closed, noQuestions, couldNotCreate
+    case notSignedIn, notFound, alreadyStarted, full, closed, codeExpired, noQuestions, couldNotCreate
     case other(String)
 
     var errorDescription: String? {
@@ -23,6 +23,7 @@ enum RoomError: LocalizedError {
         case .alreadyStarted: "That match has already started."
         case .full:           "That room is full."
         case .closed:         "The host closed this room."
+        case .codeExpired:    "That code has closed. Codes only work for 5 minutes, so ask the host for a new room."
         case .noQuestions:    "There are no questions for this subject yet."
         case .couldNotCreate: "Couldn't create a room. Please try again."
         case .other(let message): message
@@ -38,7 +39,7 @@ enum RoomError: LocalizedError {
         if nsError.domain == FirestoreErrorDomain {
             switch FirestoreErrorCode.Code(rawValue: nsError.code) {
             case .permissionDenied:
-                self = .other("Rooms aren't switched on yet. Add the \"rooms\" rule in the Firebase console.")
+                self = .other("You can't join or create rooms right now.")
             case .unavailable, .deadlineExceeded:
                 self = .other("Can't reach the server. Check your internet connection and try again.")
             case .unauthenticated:
@@ -62,6 +63,8 @@ struct RoomSettings {
     var secondsPerQuestion = 30
     /// A player's own approved quiz (Feature 12 "Use in a room"); nil = questions from the game.
     var quiz: QuizDraft? = nil
+    /// `quiz` was just written by the AI (Feature 6) for this room only, so it has no review item.
+    var quizIsFromAI = false
 }
 
 enum RoomService {
@@ -113,7 +116,7 @@ enum RoomService {
     /// `questions` and `quizTitle` are only set by "Play again", to reuse a quiz's questions.
     static func create(_ settings: RoomSettings, hostID: String, name: String,
                        avatar: AvatarStyle?, questions fixedQuestions: [RoomQuestion]? = nil,
-                       quizTitle fixedTitle: String? = nil) async throws -> String {
+                       quizTitle fixedTitle: String? = nil, quizID fixedQuizID: String? = nil) async throws -> String {
         guard FirebaseApp.app() != nil else { throw RoomError.couldNotCreate }
         let questions: [RoomQuestion]
         if let fixedQuestions {
@@ -146,6 +149,7 @@ enum RoomService {
                 "createdAt": FieldValue.serverTimestamp(),
                 "questions": questions.map(\.firestoreData),
                 "quizTitle": fixedTitle ?? settings.quiz?.displayTitle ?? "",
+                "quizID": fixedQuizID ?? (settings.quizIsFromAI ? nil : settings.quiz?.id.uuidString) ?? "",
                 "players": [hostID: RoomPlayer.newEntry(name: name, avatar: avatar, isHost: true)]
             ])
             return code
@@ -167,7 +171,7 @@ enum RoomService {
         settings.secondsPerQuestion = room.secondsPerQuestion
         return try await create(settings, hostID: hostID, name: name, avatar: avatar,
                                 questions: room.quizTitle == nil ? nil : room.questions,
-                                quizTitle: room.quizTitle)
+                                quizTitle: room.quizTitle, quizID: room.quizID)
     }
 
     /// Adds you to a room's lobby. Returns the cleaned-up code.
@@ -188,11 +192,17 @@ enum RoomService {
         case .playing: throw RoomError.alreadyStarted
         case .lobby:   break
         }
+        guard room.isCodeOpen else { throw RoomError.codeExpired }
         guard !room.isFull else { throw RoomError.full }
 
-        try await ref.updateData([
-            "players.\(userID)": RoomPlayer.newEntry(name: name, avatar: avatar, isHost: false)
-        ])
+        do {
+            try await ref.updateData([
+                "players.\(userID)": RoomPlayer.newEntry(name: name, avatar: avatar, isHost: false)
+            ])
+        } catch {
+            // The code may have closed while the request was on its way.
+            throw room.isCodeOpen ? error : RoomError.codeExpired
+        }
         return code
     }
 
@@ -246,7 +256,7 @@ final class RoomSession {
 
     private func apply(snapshot: DocumentSnapshot?, error: Error?) {
         if let error {
-            errorMessage = error.localizedDescription
+            errorMessage = RoomError(error).localizedDescription
             return
         }
         guard let snapshot, let data = snapshot.data(),
@@ -266,7 +276,7 @@ final class RoomSession {
 
     /// The host can start once at least 2 players (the host counts) are ready.
     var canStart: Bool {
-        guard let room, isHost, room.status == .lobby else { return false }
+        guard let room, isHost, room.status == .lobby, !room.isLobbyExpired else { return false }
         return room.readyCount >= 2
     }
 
@@ -297,6 +307,12 @@ final class RoomSession {
         guard isHost, let room, room.status == .playing, room.everyoneFinished else { return }
         await send(["status": RoomStatus.closed.rawValue,
                     "closedAt": FieldValue.serverTimestamp()])
+    }
+
+    /// Host only: a lobby nobody started in time is closed.
+    func closeExpiredLobby() async {
+        guard isHost, let room, room.status == .lobby, room.isLobbyExpired else { return }
+        await send(["status": RoomStatus.closed.rawValue])
     }
 
     // MARK: Play again (Feature 5)
@@ -342,7 +358,7 @@ final class RoomSession {
             try await ref.updateData(fields)
             errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = RoomError(error).localizedDescription
         }
     }
 }

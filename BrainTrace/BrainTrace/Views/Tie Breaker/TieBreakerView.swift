@@ -71,7 +71,7 @@ struct TieBreakerView: View {
         // 01 · Extra Chance offer as a real bottom sheet over the tied result.
         .sheet(isPresented: Binding(get: { viewModel.phase == .offer }, set: { _ in })) {
             ExtraChanceSheet(viewModel: viewModel)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])      // full height, so "Keep the tie" is visible too
                 .presentationDragIndicator(.visible)
                 .interactiveDismissDisabled()
         }

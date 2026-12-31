@@ -5,7 +5,7 @@
 //  Feature 2 · Main Dashboard & Navigation (Huzaifa) – Quick play.
 //  Matchmaking on top of the quiz rooms from Feature 3 (no extra server needed):
 //    1. Look for public rooms (inviteOnly = false) still in the lobby, not full,
-//       opened in the last 15 minutes, and join the one closest to your level.
+//       opened in the last 5 minutes, and join the one closest to your level.
 //    2. If there isn't one, open a new public room and wait in its lobby, so the
 //       next player who taps Quick play lands in it.
 //
@@ -21,9 +21,6 @@ struct QuickPlayMatch {
 }
 
 enum QuickPlayService {
-    /// Lobbies older than this are treated as abandoned.
-    private static let maxLobbyAge: TimeInterval = 15 * 60
-
     /// `subject` is used if a new room has to be opened; `isOpen` skips lobbies in subjects an admin closed.
     static func findMatch(userID: String, name: String, avatar: AvatarStyle?,
                           ceiling: Int, subject: QuizSubject = .logic,
@@ -36,14 +33,12 @@ enum QuickPlayService {
             .whereField("inviteOnly", isEqualTo: false)
             .getDocuments()
 
-        let cutoff = Date().addingTimeInterval(-maxLobbyAge)
         let candidates = snapshot.documents
             .compactMap { document -> (room: QuizRoom, created: Date)? in
                 let data = document.data()
                 guard let room = QuizRoom(code: document.documentID, data: data),
                       !room.isFull, room.player(userID) == nil, isOpen(room.subject),
-                      let created = (data["createdAt"] as? Timestamp)?.dateValue(),
-                      created > cutoff else { return nil }
+                      room.isCodeOpen, let created = room.createdAt else { return nil }
                 return (room, created)
             }
             // Closest to your level first, then whoever has waited longest.

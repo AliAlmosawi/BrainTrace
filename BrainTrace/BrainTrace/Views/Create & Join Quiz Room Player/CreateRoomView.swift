@@ -18,6 +18,11 @@ struct CreateRoomView: View {
     /// Set by the Quiz Creator's "Use in a room" (Feature 12): the room plays this quiz.
     var quiz: QuizDraft? = nil
 
+    /// Questions the AI just wrote for this room (Feature 6).
+    @State private var aiQuiz: QuizDraft?
+    /// What the room plays instead of the game's own questions, if anything.
+    private var roomQuiz: QuizDraft? { quiz ?? aiQuiz }
+
     @State private var subject: QuizSubject = .logic
     @State private var questionCount = 5
     @State private var capacity = 4
@@ -39,9 +44,15 @@ struct CreateRoomView: View {
         return "\(count) question\(count == 1 ? "" : "s") available"
     }
 
-    /// "About 3 minutes" (30 seconds per question).
+    /// The time per question this room will use (a player's own quiz sets its own).
+    private var secondsPerQuestion: Int { roomQuiz?.secondsPerQuestion ?? RoomSettings().secondsPerQuestion }
+
+    /// The difficulty ceiling as a word: Easy, Medium, Hard or Expert.
+    private var ceilingName: String { Difficulty(rawValue: Int(ceilingLevel))?.title ?? "Expert" }
+
+    /// "About 3 minutes", from the room's time per question.
     private var lengthSubtitle: String {
-        let minutes = max(1, (questionCount * 30 + 30) / 60)
+        let minutes = max(1, (questionCount * secondsPerQuestion + 30) / 60)
         return "About \(minutes) minute\(minutes == 1 ? "" : "s")"
     }
 
@@ -67,12 +78,17 @@ struct CreateRoomView: View {
                         }
 
                         // Subject + Match length (two rows in one card)
-                        if let quiz {
+                        if let quiz = roomQuiz {
                             BTCard {
                                 row(icon: "square.and.pencil",
                                     title: quiz.displayTitle,
-                                    subtitle: "Your quiz · \(quiz.subject) · Level \(quiz.level)",
+                                    subtitle: (aiQuiz == nil ? "Your quiz" : "Made with AI") + " · \(quiz.subject) · \(quiz.levelName) · Unranked",
                                     trailing: "\(RoomService.quizQuestions(quiz).count) questions")
+                            }
+                            if aiQuiz != nil {
+                                Button("Use the game's questions instead") { aiQuiz = nil }
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Color.btPrimary)
                             }
                         } else {
                         BTCard {
@@ -121,27 +137,27 @@ struct CreateRoomView: View {
                         }
 
                         // Difficulty ceiling card (a player's own quiz keeps its own level)
-                        if quiz == nil {
+                        if roomQuiz == nil {
                         BTCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
                                     Text("Difficulty ceiling").bold()
                                         .foregroundStyle(Color.btInk)
                                     Spacer()
-                                    Text("Level \(Int(ceilingLevel))")
+                                    Text(ceilingName)
                                         .bold()
                                         .foregroundStyle(Color.btPrimary)
                                 }
                                 Slider(value: $ceilingLevel, in: 1...4, step: 1)
                                     .tint(Color.btPrimary)
                                 HStack {
-                                    Text("Foundation")
+                                    Text("Easy")
                                     Spacer()
-                                    Text("Advanced")
+                                    Text("Expert")
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Color.btMuted)
-                                Text("Questions stay at or below Level \(Int(ceilingLevel)) where possible.")
+                                Text("Questions stay at or below \(ceilingName) where possible.")
                                     .font(.caption)
                                     .foregroundStyle(Color.btMuted)
                             }
@@ -150,19 +166,24 @@ struct CreateRoomView: View {
 
                         // Invite only
                         BTCard {
-                            Toggle(isOn: $inviteOnly) {
+                            Toggle(isOn: aiQuiz == nil ? $inviteOnly : .constant(true)) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Invite only").bold()
                                         .foregroundStyle(Color.btInk)
-                                    Text("Anyone with your code can join.")
+                                    Text(aiQuiz != nil
+                                         ? "Rooms with AI questions are always invite only."
+                                         : inviteOnly
+                                         ? "Only people with your code can join, for 5 minutes."
+                                         : "Quick play players can join too, for 5 minutes.")
                                         .font(.footnote)
                                         .foregroundStyle(Color.btMuted)
                                 }
                             }
                             .tint(Color.btPrimary)
+                            .disabled(aiQuiz != nil)
                         }
 
-                        Text("\(quiz?.secondsPerQuestion ?? 30) seconds per question · Hints cost no points")
+                        Text("\(secondsPerQuestion) seconds per question · Hints cost no points")
                             .font(.footnote)
                             .foregroundStyle(Color.btMuted)
 
@@ -189,8 +210,8 @@ struct CreateRoomView: View {
                     .buttonStyle(BTPrimaryButtonStyle())
                     .disabled(isCreating)
 
-                    // Opens the AI Question Generator (Feature 6 · Huzaifa). Its questions go to admin review first.
-                    if quiz == nil {
+                    // Opens the AI Question Generator (Feature 6 · Huzaifa). Its questions are played in this room only.
+                    if roomQuiz == nil {
                         Button {
                             showAIStudio = true
                         } label: {
@@ -218,7 +239,7 @@ struct CreateRoomView: View {
         }
         .sheet(isPresented: $showAIStudio) {
             NavigationStack {
-                AIStudioView(subject: subject)
+                AIStudioView(subject: subject) { aiQuiz = $0 }
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Close") { showAIStudio = false }
@@ -229,6 +250,10 @@ struct CreateRoomView: View {
         .task {
             subjectSettings.startListening()
             questionPool.startListening()      // approved questions unlock subjects live
+        }
+        // Never start on a subject an admin has closed: move to the first open one.
+        .onChange(of: subjectSettings.closed, initial: true) {
+            if !canPick(subject), let open = QuizSubject.allCases.first(where: canPick) { subject = open }
         }
         // Keep the match length valid when the subject has fewer questions.
         .onChange(of: lengths) {
@@ -247,7 +272,7 @@ struct CreateRoomView: View {
     }
 
     private func subjectLabel(_ option: QuizSubject) -> String {
-        if !RoomService.hasQuestions(for: option) { return "\(option.rawValue) · needs AI questions" }
+        if !RoomService.hasQuestions(for: option) { return "\(option.rawValue) · not enough questions" }
         if !subjectSettings.isOpen(option) { return "\(option.rawValue) · closed by an admin" }
         return option.rawValue
     }
@@ -258,7 +283,7 @@ struct CreateRoomView: View {
             errorMessage = RoomError.notSignedIn.localizedDescription
             return
         }
-        let chosenSubject = quiz?.quizSubject ?? subject
+        let chosenSubject = roomQuiz?.quizSubject ?? subject
         guard subjectSettings.isOpen(chosenSubject) else {
             errorMessage = "\(chosenSubject.rawValue) is closed by an admin right now. Pick another subject."
             return
@@ -266,16 +291,18 @@ struct CreateRoomView: View {
         errorMessage = nil
         isCreating = true
         var settings = RoomSettings()
-        settings.subject = quiz?.quizSubject ?? subject
+        settings.subject = roomQuiz?.quizSubject ?? subject
         settings.questionCount = questionCount
-        if let quiz {
+        if let quiz = roomQuiz {
             settings.quiz = quiz
+            settings.quizIsFromAI = aiQuiz != nil
             settings.secondsPerQuestion = quiz.secondsPerQuestion
             settings.questionCount = RoomService.quizQuestions(quiz).count
         }
         settings.capacity = capacity
         settings.ceiling = Int(ceilingLevel)
-        settings.inviteOnly = inviteOnly
+        // Quick play strangers only get questions an admin has checked.
+        settings.inviteOnly = aiQuiz != nil || inviteOnly
         Task {
             defer { isCreating = false }
             do {

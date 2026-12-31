@@ -51,7 +51,7 @@ enum LeaderboardService {
               player.userID == uid else { return }
 
         var monthly: [String: Int] = [:]
-        for record in player.matches where record.mode != .botPractice {
+        for record in player.matches where record.isRanked {
             monthly[monthKey(record.date), default: 0] += ProgressCalculator.experience(for: record)
         }
         collection.document(uid).setData([

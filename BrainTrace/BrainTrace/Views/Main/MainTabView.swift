@@ -53,6 +53,14 @@ private struct PlayerTabView: View {
         appState.isAdmin(auth: auth, demo: demo) ? nil : store.notices.first { !$0.seen }
     }
 
+    /// Changes when a round closes or a tournament you joined ends (and once your answers have loaded).
+    private var tournamentRunKey: String {
+        store.tournaments.filter { store.isJoined($0) && $0.hasStarted }.map { t in
+            let answered = t.rounds.map { store.roundPlay(in: t.id, round: $0.number).responses.count }.reduce(0, +)
+            return "\(t.id)|\(t.rounds.filter(\.isClosed).count)|\(t.isComplete)|\(answered > 0)"
+        }.joined(separator: ",")
+    }
+
     var body: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: AppTab.home) {
@@ -72,6 +80,14 @@ private struct PlayerTabView: View {
         // Pop-up when a tournament you joined is cancelled, starts, or changes schedule (Ali AlMawlani).
         .onChange(of: pendingNotice?.id, initial: true) {
             if shownNotice == nil { shownNotice = pendingNotice }
+        }
+        // Saves a tournament result as soon as your run is over, whichever screen you're on.
+        .task(id: tournamentRunKey) {
+            await PlayerStore.shared.waitForCloud()      // so a new phone doesn't save it twice
+            guard !Task.isCancelled else { return }
+            for tournament in store.tournaments where store.isJoined(tournament) {
+                TournamentHistory.recordIfFinished(tournament, store: store, player: PlayerStore.shared)
+            }
         }
         .sheet(item: $shownNotice) { notice in
             NoticeSheet(notice: notice) { selection = .tournaments }
@@ -106,6 +122,8 @@ private struct AdminTabView: View {
             }
         }
         .tint(Color.btPrimary)
+        // Whichever tab is open: starts tournaments on time and moves their rounds on.
+        .hostsTournaments()
     }
 }
 
